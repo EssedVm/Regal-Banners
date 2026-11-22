@@ -1,0 +1,31 @@
+"""Rules engine entry points for GUI, bot, and developer tools."""
+
+from .commands import (
+    get_command_limit, get_legal_commands, get_piece_legal_commands, get_required_deployment,
+    validate_commands,
+)
+from .lifecycle import evaluate_game_end
+from .models import GameResult, GameState, Observation, Side
+from .resolver import resolve_turn
+from .rules import new_pieces
+
+__all__ = [
+    "evaluate_game_end", "get_command_limit", "get_game_result", "get_legal_commands",
+    "get_observation", "get_piece_legal_commands", "get_required_deployment", "new_game",
+    "resolve_turn", "validate_commands",
+]
+
+
+def new_game() -> GameState:
+    """Create the standard starting state, with turn one ready for submission."""
+    return GameState(1, new_pieces())
+
+
+def get_observation(state: GameState, side: Side) -> Observation:
+    """Return all public game information and the requesting side's constraints."""
+    return Observation(state, side, get_command_limit(state, side), get_required_deployment(state, side))
+
+
+def get_game_result(state: GameState) -> GameResult | None:
+    """Return the result of a finished game, or None during play."""
+    return state.result
