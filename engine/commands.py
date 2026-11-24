@@ -78,6 +78,20 @@ def castle_rook_squares(target: Square) -> tuple[Square, Square]:
     return ("a" + rank, "d" + rank) if target[0] == "c" else ("h" + rank, "f" + rank)
 
 
+def placement_targets(command: Command, origin: Square | None) -> tuple[Square, ...]:
+    """Return the destinations of a validated movement or deployment command."""
+    if command.action not in MOVE_ACTIONS and command.action is not Action.DEPLOY:
+        return ()
+    target = command.target
+    assert target is not None
+    if command.action is Action.CASTLE:
+        return target, castle_rook_squares(target)[1]
+    if command.action is Action.PAWN_SWAP:
+        assert origin is not None
+        return target, origin
+    return (target,)
+
+
 def castle_partner(
     king: Piece, target: Square, occupied: Mapping[Square, Piece], carriers: frozenset[int],
 ) -> Piece | None:
@@ -189,6 +203,7 @@ def validate_commands(state: GameState, side: Side, commands: Sequence[Command])
     if len(commands) > limit:
         issues.append(ValidationIssue(ValidationCode.COMMAND_LIMIT, f"At most {limit} commands may be submitted."))
     used: set[int] = set()
+    claimed: set[Square] = set()
     required = get_required_deployment(state, side)
     required_present = False
     for index, command in enumerate(commands):
@@ -201,6 +216,13 @@ def validate_commands(state: GameState, side: Side, commands: Sequence[Command])
                 issues.append(ValidationIssue(ValidationCode.PIECE_ALREADY_ORDERED,
                                               f"Piece {piece_id} participates in multiple commands.", index, piece_id))
         used.update(participants)
+        origin = board.state.pieces[command.piece_id].position
+        for square in placement_targets(command, origin):
+            if square in claimed:
+                issues.append(ValidationIssue(ValidationCode.DUPLICATE_DESTINATION,
+                                              f"Multiple commands from this side would enter {square}.",
+                                              index, command.piece_id))
+            claimed.add(square)
         if required is not None and replace(command, promotion=None) == required:
             required_present = True
     if required is not None and not required_present:

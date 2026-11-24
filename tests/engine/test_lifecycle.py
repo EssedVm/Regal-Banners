@@ -52,14 +52,12 @@ def test_mandatory_king_deployment_uses_limit_and_may_fail(position, order):
     assert get_command_limit(result.state, S.WHITE) == 4 and get_required_deployment(result.state, S.WHITE) is None
 
 
-def test_deploys_use_original_locations_and_resolve_conflicts(position, order):
+def test_deploys_use_original_locations_and_check_occupancy(position, order):
     state = position(30, {"c2": "c2"}, available={"a2": 30, "b2": 30, "a1": 30})
     assert validate_commands(state, S.WHITE, [order("a1", A.DEPLOY, "h1")]).issues[0].code is V.INVALID_TARGET
     assert validate_commands(state, S.WHITE, [order("a2", A.DEPLOY, "d3")]).issues[0].code is V.INVALID_TARGET
     filled = resolve_turn(state, [order("a2", A.DEPLOY, "c2")], [])
     assert filled.command_results[0].reason is F.TARGET_OCCUPIED
-    conflict = resolve_turn(state, [order("a2", A.DEPLOY, "d2"), order("b2", A.DEPLOY, "d2")], [])
-    assert all(item.reason is F.DESTINATION_CONFLICT for item in conflict.command_results)
     placed = resolve_turn(state, [order("a2", A.DEPLOY, "d2")], []).state
     pawn = placed.board["d2"]
     assert pawn.initial_square == "a2" and pawn.hp == 4 and not pawn.has_moved_since_deploy

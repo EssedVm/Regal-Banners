@@ -5,8 +5,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 
 from .commands import (
-    MOVE_ACTIONS, SubmissionBoard, action_priority, castle_partner, castle_rook_squares,
-    pawn_swap_partner, validate_commands,
+    MOVE_ACTIONS, SubmissionBoard, action_priority, castle_partner, pawn_swap_partner,
+    placement_targets, validate_commands,
 )
 from .flags import carried_flags, drop, ground_flags, pending_returns, pickup, score_flag, spawned_flags
 from .lifecycle import deployed_piece, evaluate_game_end, moved_piece, promoted_piece, removed_piece
@@ -44,18 +44,19 @@ class Hit:
 def _lock(board: SubmissionBoard, command: Command) -> Order:
     piece = board.state.pieces[command.piece_id]
     placements: tuple[tuple[int, Square], ...] = ()
-    target = command.target
     if command.action in MOVE_ACTIONS:
+        target = command.target
         assert target is not None and piece.position is not None
-        placements = ((piece.piece_id, target),)
+        participants = (piece.piece_id,)
         if command.action is Action.CASTLE:
             rook = castle_partner(piece, target, board.occupied, board.carriers)
             assert rook is not None
-            placements += ((rook.piece_id, castle_rook_squares(target)[1]),)
+            participants += (rook.piece_id,)
         elif command.action is Action.PAWN_SWAP:
             partner = pawn_swap_partner(piece, target, board.occupied, board.carriers)
             assert partner is not None
-            placements += ((partner.piece_id, piece.position),)
+            participants += (partner.piece_id,)
+        placements = tuple(zip(participants, placement_targets(command, piece.position), strict=True))
     return Order(command, piece.owner, action_priority(piece, command.action), piece.position, placements)
 
 
@@ -286,12 +287,16 @@ class _Turn:
             targets[hit.target].append(hit)
         for square, candidates in sorted(targets.items()):
             live = [hit for hit in candidates if self.pieces[hit.order.actor].on_board]
-            best = max((hit.order.priority for hit in live), default=None)
-            tied = sum(hit.order.priority == best for hit in live) > 1
+            counts = Counter(hit.order.side for hit in live)
+            eligible = [hit for hit in live if counts[hit.order.side] == 1]
+            best = max((hit.order.priority for hit in eligible), default=None)
+            tied = sum(hit.order.priority == best for hit in eligible) > 1
             for hit in sorted(candidates, key=lambda item: (-item.order.priority, item.order.actor)):
                 order = hit.order
                 if not self.pieces[order.actor].on_board:
                     reason = FailureReason.PIECE_REMOVED
+                elif counts[order.side] > 1:
+                    reason = FailureReason.MULTIPLE_FRIENDLY_CANDIDATES
                 elif order.priority != best:
                     reason = FailureReason.OCCUPATION_OUTRANKED
                 elif tied:

@@ -21,14 +21,16 @@ def test_mutually_lethal_pawns_cannot_occupy(position, order):
     assert [event.reason for event in result.events if event.kind is E.OCCUPATION_FAILED] == [F.PIECE_REMOVED] * 2
 
 
-def test_same_priority_damage_adds_and_occupation_ties(position, order):
+def test_friendly_attacks_add_damage_but_do_not_compete_for_occupation(position, order):
     state = position(20, {"a1": "c3", "c1": "e2", "b8": "e5"}, hp={"b8": 2})
     white = [order("a1", A.ATTACK, "e5"), order("c1", A.ATTACK, "e5")]
     result = resolve_turn(state, white, [])
     assert resolve_turn(state, white[::-1], []) == result
     assert set(result.state.board) == {"c3", "e2"}
     assert [event.amount for event in result.events if event.kind is E.DAMAGE] == [2]
-    assert [event.reason for event in result.events if event.kind is E.OCCUPATION_FAILED] == [F.OCCUPATION_TIE] * 2
+    assert all(item.success for item in result.command_results)
+    failures = [event.reason for event in result.events if event.kind is E.OCCUPATION_FAILED]
+    assert failures == [F.MULTIPLE_FRIENDLY_CANDIDATES] * 2
 
 
 def test_only_lethal_batch_occupies_and_later_order_is_cancelled(position, order):
@@ -73,23 +75,21 @@ def test_attack_path_and_misses(position, order, occupant, reason):
     assert not any(event.kind is E.DAMAGE for event in result.events)
 
 
-def test_higher_priority_wins_target_despite_list_order(position, order):
-    state = position(21, {"e1": "c3", "d1": "d5", "b8": "b3"})
-    white = [order("d1", A.MOVE, "d4"), order("e1", A.MOVE, "d4")]
+def test_higher_priority_wins_target_against_opponent(position, order):
+    state = position(21, {"e1": "c3", "b8": "b3"})
+    white = [order("e1", A.MOVE, "d4")]
     black = [order("b8", A.MOVE, "d4")]
     result = resolve_turn(state, white, black)
-    assert resolve_turn(state, white[::-1], black) == result
     assert result.state.board["d4"].initial_square == "e1"
-    assert [item.reason for item in result.command_results] == [None, F.TARGET_OCCUPIED, F.TARGET_OCCUPIED]
+    assert [item.reason for item in result.command_results] == [None, F.TARGET_OCCUPIED]
 
 
 def test_same_priority_moves_conflict_across_sides(position, order):
-    state = position(21, {"b1": "b3", "g8": "f3", "b8": "e2"})
+    state = position(21, {"b1": "b3", "g8": "f3"})
     white = [order("b1", A.MOVE, "d4")]
-    black = [order("g8", A.MOVE, "d4"), order("b8", A.MOVE, "d4")]
+    black = [order("g8", A.MOVE, "d4")]
     result = resolve_turn(state, white, black)
-    assert resolve_turn(state, white, black[::-1]) == result
-    assert set(result.state.board) == {"b3", "f3", "e2"}
+    assert result.state.board == state.board
     assert all(item.reason is F.DESTINATION_CONFLICT for item in result.command_results)
 
 

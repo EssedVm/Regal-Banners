@@ -132,17 +132,11 @@ def test_pawn_swap_illegal_submissions(position, order, piece_id, case, code):
     assert validate_commands(state, S.WHITE, commands).issues[0].code is code
 
 
-@pytest.mark.parametrize("enemy_contest", [True, False])
-def test_pawn_swap_is_cancelled_by_an_intent_at_either_end(position, order, piece_id, enemy_contest):
+def test_pawn_swap_is_cancelled_by_an_opposing_intent(position, order, piece_id):
     flags = (Flag(1, "c4", FS.CARRIED, carrier_id=piece_id("a2")),)
-    locations = {"a2": "a5", "b2": "a4", "a7": "a6", "c2": "a3"}
+    locations = {"a2": "a5", "b2": "a4", "a7": "a6"}
     state = position(21, locations, flags=flags)
-    white, black = [order("a2", A.PAWN_SWAP, "a4")], []
-    if enemy_contest:
-        black.append(order("a7", A.MOVE, "a5"))
-    else:
-        white.append(order("c2", A.MOVE, "a4"))
-    result = resolve_turn(state, white, black)
+    result = resolve_turn(state, [order("a2", A.PAWN_SWAP, "a4")], [order("a7", A.MOVE, "a5")])
     assert result.state.board == state.board and result.state.flag_position(1) == "a5"
     assert all(item.reason is F.DESTINATION_CONFLICT for item in result.command_results)
 
@@ -185,10 +179,11 @@ def test_double_step_rejects_occupied_squares_even_if_higher_priority_could_clea
 
 @pytest.mark.parametrize(("target", "reason"), [("a3", F.PATH_BLOCKED), ("a4", F.TARGET_OCCUPIED)])
 def test_double_step_rechecks_both_squares_at_execution(position, order, target, reason):
-    state = position(21, {"a2": "a2", "e1": "b" + target[1]})
-    commands = [order("e1", A.MOVE, target), order("a2", A.MOVE, "a4")]
-    assert validate_commands(state, S.WHITE, commands).valid
-    result = resolve_turn(state, commands, [])
+    king = "e1" if target == "a3" else "e8"
+    state = position(21, {"a2": "a2", king: "b" + target[1]})
+    white, black = [order("a2", A.MOVE, "a4")], []
+    (white if king == "e1" else black).append(order(king, A.MOVE, target))
+    result = resolve_turn(state, white, black)
     assert result.command_results[-1].reason is reason and not result.state.en_passant_windows
 
 
@@ -224,16 +219,37 @@ def test_en_passant_fails_when_higher_priority_already_removed_target(position, 
 
 
 @pytest.mark.parametrize("king_survives", [True, False])
-def test_occupation_priority_and_survival_when_two_victims_share_target(position, order, king_survives):
+def test_friendly_occupation_candidates_are_counted_after_attacks(position, order, king_survives):
     state = position(21, {"e2": "e2", "a1": "a3", "b1": "d2", "d7": "d4", "e8": "f3"}, hp={"e2": 2})
     state = resolve_turn(state, [order("e2", A.MOVE, "e4"), order("a1", A.MOVE, "e3")], []).state
     white = [] if king_survives else [order("b1", A.ATTACK, "f3")]
     black = [order("e8", A.ATTACK, "e3"), order("d7", A.ATTACK, "e3")]
     result = resolve_turn(state, white, black)
-    expected_piece = "e8" if king_survives else "d7"
-    expected_reason = F.OCCUPATION_OUTRANKED if king_survives else F.PIECE_REMOVED
-    assert result.state.board["e3"].initial_square == expected_piece and "e4" not in result.state.board
-    assert [event.reason for event in result.events if event.kind is E.OCCUPATION_FAILED] == [expected_reason]
+    assert all(item.success for item in result.command_results)
+    assert "e4" not in result.state.board
+    failures = [event.reason for event in result.events if event.kind is E.OCCUPATION_FAILED]
+    if king_survives:
+        assert "e3" not in result.state.board
+        assert failures == [F.MULTIPLE_FRIENDLY_CANDIDATES] * 2
+    else:
+        assert result.state.board["e3"].initial_square == "d7"
+        assert failures == [F.PIECE_REMOVED]
+
+
+@pytest.mark.parametrize("extra_black_attacker", [False, True])
+def test_occupation_contests_between_opponents(position, order, extra_black_attacker):
+    locations = {"e2": "e2", "a8": "a3", "e1": "f3", "d7": "d4", "f7": "f4"}
+    state = position(21, locations, hp={"e2": 2})
+    state = resolve_turn(state, [order("e2", A.MOVE, "e4")], [order("a8", A.MOVE, "e3")]).state
+    black = [order("d7", A.ATTACK, "e3")]
+    if extra_black_attacker:
+        black.append(order("f7", A.ATTACK, "e3"))
+    result = resolve_turn(state, [order("e1", A.ATTACK, "e3")], black)
+    assert all(item.success for item in result.command_results)
+    assert result.state.board["e3"].initial_square == "e1" and "e4" not in result.state.board
+    failures = [event.reason for event in result.events if event.kind is E.OCCUPATION_FAILED]
+    expected = [F.MULTIPLE_FRIENDLY_CANDIDATES] * 2 if extra_black_attacker else [F.OCCUPATION_OUTRANKED]
+    assert failures == expected
 
 
 def test_delivery_double_bonus_only_last_until_next_movement_and_opens_window(position, order, piece_id):
@@ -260,4 +276,5 @@ def test_bonus_double_from_outside_original_rank_retains_window_on_promotion(pos
     result = resolve_turn(after_double, [], [order("d7", A.ATTACK, "e6"), order("f7", A.ATTACK, "e6")])
     assert result.state.pieces[piece_id("e2")].position is None
     assert "e6" not in result.state.board
-    assert [event.reason for event in result.events if event.kind is E.OCCUPATION_FAILED] == [F.OCCUPATION_TIE] * 2
+    failures = [event.reason for event in result.events if event.kind is E.OCCUPATION_FAILED]
+    assert failures == [F.MULTIPLE_FRIENDLY_CANDIDATES] * 2
