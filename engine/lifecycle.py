@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 
-from .models import GameResult, Piece, PieceType, SideTotals, Square
+from .models import FlagStatus, GameResult, GameState, Piece, PieceType, SideTotals, Square
 from .rules import DEPLOY_DELAY, MAX_DEATHS, MAX_TURNS, PIECE_STATS, PROMOTION_HEAL
 
 
@@ -27,6 +27,30 @@ def promoted_piece(piece: Piece, requested: PieceType | None) -> Piece:
     maximum = PIECE_STATS[PieceType.PAWN].hp
     return replace(piece, current_type=requested or PieceType.QUEEN, max_hp=maximum,
                    hp=min(piece.hp + PROMOTION_HEAL, maximum), pawn_double_bonus_turn=None)
+
+
+def restart_from_position(state: GameState) -> GameState:
+    """Start a new game with the position and relative clocks of a checkpoint."""
+    next_turn = state.next_turn
+    turn = 1 if next_turn % 2 else 2
+    shift = next_turn - turn
+    pieces = {
+        piece.piece_id: replace(
+            piece,
+            available_turn=None if piece.available_turn is None else max(1, piece.available_turn - shift),
+            pawn_double_bonus_turn=(None if piece.pawn_double_bonus_turn is None
+                                    else piece.pawn_double_bonus_turn - shift),
+        )
+        for piece in state.pieces.values()
+    }
+    scored = sum(flag.status is FlagStatus.SCORED for flag in state.flags.values())
+    return replace(
+        state, turn=turn, pieces=pieces, death_count=0, deaths_by_side=SideTotals(), result=None,
+        flag_clock_offset=state.flag_clock_offset + shift,
+        inherited_king_points=state.score.white + state.score.black - scored,
+        en_passant_windows=tuple(replace(window, valid_on_turn=turn)
+                                 for window in state.en_passant_windows if window.valid_on_turn == next_turn),
+    )
 
 
 def evaluate_game_end(completed_turn: int, death_count: int, score: SideTotals) -> GameResult | None:

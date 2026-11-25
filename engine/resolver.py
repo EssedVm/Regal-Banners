@@ -69,6 +69,8 @@ class _Turn:
         self.deaths = {side: state.deaths_by_side[side] for side in Side}
         self.death_count = state.death_count
         self.next_flag_id = state.next_flag_id
+        self.flag_clock_offset = state.flag_clock_offset
+        self.inherited_king_points = state.inherited_king_points
         self.windows = list(state.en_passant_windows)
         self.events: list[Event] = []
         self.command_results: list[CommandResult] = []
@@ -191,12 +193,13 @@ class _Turn:
             else:
                 target = order.command.target
                 assert target is not None
-                victim, reason = self._attack_target(piece, origin, target, board, windows)
+                victim, reason, impact, occupant = self._attack_target(piece, origin, target, board, windows)
                 damage = PIECE_STATS[piece.current_type].damage if victim is not None else 0
                 victim_id = victim.piece_id if victim is not None else None
                 self.events.append(Event(EventType.ATTACK, self.turn, order.priority, order.side,
                                          order.actor, victim_id, origin=origin, target=target,
-                                         command=order.command, reason=reason, amount=damage))
+                                         command=order.command, reason=reason, amount=damage,
+                                         impact_square=impact, target_occupant_id=occupant))
                 if victim_id is not None:
                     hits[victim_id].append(Hit(order, victim_id, target, damage))
                 decisions[order.actor] = reason
@@ -227,9 +230,10 @@ class _Turn:
     def _attack_target(
         self, piece: Piece, origin: Square, target: Square,
         board: Mapping[Square, Piece], windows: Mapping[Square, EnPassantWindow],
-    ) -> tuple[Piece | None, FailureReason | None]:
-        if any(square in board for square in between(origin, target)):
-            return None, FailureReason.PATH_BLOCKED
+    ) -> tuple[Piece | None, FailureReason | None, Square, int | None]:
+        blocker = next((square for square in between(origin, target) if square in board), None)
+        if blocker is not None:
+            return None, FailureReason.PATH_BLOCKED, blocker, board[blocker].piece_id
         victim = board.get(target)
         if victim is None and piece.current_type is PieceType.PAWN and target in windows:
             window = windows[target]
@@ -237,8 +241,9 @@ class _Turn:
             if pawn.position == window.landing_square:
                 victim = pawn
         if victim is None or victim.owner is piece.owner:
-            return None, FailureReason.NO_ENEMY_TARGET
-        return victim, None
+            return None, FailureReason.NO_ENEMY_TARGET, target, victim.piece_id if victim else None
+        assert victim.position is not None
+        return victim, None, victim.position, victim.piece_id
 
     def _remove(self, piece: Piece, priority: int) -> None:
         removed = removed_piece(piece, self.turn)
@@ -337,7 +342,7 @@ class _Turn:
             self.flags[flag.flag_id] = flag
             self.events.append(Event(EventType.FLAG_RETURNED, self.turn, flag_id=flag.flag_id,
                                      target=flag.position, flag_status=flag.status))
-        for flag in spawned_flags(self.turn, self.next_flag_id, self.flags, self.pieces):
+        for flag in spawned_flags(self.turn + self.flag_clock_offset, self.next_flag_id, self.flags, self.pieces):
             self.flags[flag.flag_id] = flag
             self.next_flag_id += 1
             self.events.append(Event(EventType.FLAG_SPAWNED, self.turn, flag_id=flag.flag_id,
@@ -356,6 +361,7 @@ class _Turn:
             pieces=self.pieces, flags=self.flags, score=score, death_count=self.death_count,
             deaths_by_side=SideTotals(self.deaths[Side.WHITE], self.deaths[Side.BLACK]), next_flag_id=self.next_flag_id,
             en_passant_windows=tuple(window for window in self.windows if window.valid_on_turn > self.turn), result=result,
+            flag_clock_offset=self.flag_clock_offset, inherited_king_points=self.inherited_king_points,
         )
         return TurnResult(state, tuple(self.events), tuple(self.command_results))
 

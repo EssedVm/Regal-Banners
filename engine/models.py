@@ -31,7 +31,7 @@ class PieceType(StrEnum):
 
 
 class Action(StrEnum):
-    """All command types in rules v1.1."""
+    """All command types in rules v1.2."""
 
     MOVE = "MOVE"
     ATTACK = "ATTACK"
@@ -142,6 +142,8 @@ class GameState:
     next_flag_id: int = 1
     en_passant_windows: tuple[EnPassantWindow, ...] = ()
     result: GameResult | None = None
+    flag_clock_offset: int = 0
+    inherited_king_points: int = 0
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "pieces", MappingProxyType(dict(sorted(self.pieces.items()))))
@@ -157,6 +159,11 @@ class GameState:
     @property
     def terminal(self) -> bool:
         return self.result is not None
+
+    @property
+    def next_turn(self) -> int:
+        """The next turn number, even when this snapshot ends a game."""
+        return self.turn + int(self.terminal)
 
     @property
     def board(self) -> Mapping[Square, Piece]:
@@ -279,6 +286,8 @@ class Event:
     piece_type: PieceType | None = None
     flag_status: FlagStatus | None = None
     result: GameResult | None = None
+    impact_square: Square | None = None
+    target_occupant_id: int | None = None
 
 
 @dataclass(frozen=True, slots=True)

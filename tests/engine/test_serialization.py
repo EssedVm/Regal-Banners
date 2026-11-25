@@ -6,7 +6,7 @@ import pytest
 from engine import Action as A, EventType as E, GameResult as G, new_game
 from engine.cli import main
 from engine.serialization import (
-    DataFormatError, ReplayMismatchError, command_from_dict, command_to_dict, event_from_dict, event_to_dict,
+    FORMAT_VERSION, DataFormatError, ReplayMismatchError, command_from_dict, command_to_dict, event_from_dict, event_to_dict,
     load_replay, load_state, new_replay, record_turn, replay_from_dict, replay_game, replay_to_dict,
     save_replay, save_state, state_from_dict, state_to_dict,
 )
@@ -53,7 +53,7 @@ def test_full_recording_from_opening_to_terminal_and_tampering(tmp_path, order):
 
 
 @pytest.mark.parametrize(("edit", "message"), [
-    (lambda doc: doc.update(version=2), r"Unsupported state.version"),
+    (lambda doc: doc.update(version=FORMAT_VERSION + 1), r"Unsupported state.version"),
     (lambda doc: doc.update(turn=True), r"turn must be an integer"),
     (lambda doc: doc.update(death_count=1), "Invalid score or death counts"),
     (lambda doc: doc["pieces"][1].update(position="a1"), "invalid or occupied position"),

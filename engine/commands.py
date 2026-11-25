@@ -193,6 +193,17 @@ def _check_command(
 
 def validate_commands(state: GameState, side: Side, commands: Sequence[Command]) -> ValidationResult:
     """Check one side's complete submission against the shared turn-start state."""
+    return _validate_submission(state, side, commands, require_deployment=True)
+
+
+def validate_draft(state: GameState, side: Side, commands: Sequence[Command]) -> ValidationResult:
+    """Check a draft, allowing the mandatory king order to be entered later."""
+    return _validate_submission(state, side, commands, require_deployment=False)
+
+
+def _validate_submission(
+    state: GameState, side: Side, commands: Sequence[Command], *, require_deployment: bool,
+) -> ValidationResult:
     limit = get_command_limit(state, side)
     if state.terminal:
         return ValidationResult((ValidationIssue(ValidationCode.GAME_OVER, "The game is over."),))
@@ -204,7 +215,7 @@ def validate_commands(state: GameState, side: Side, commands: Sequence[Command])
         issues.append(ValidationIssue(ValidationCode.COMMAND_LIMIT, f"At most {limit} commands may be submitted."))
     used: set[int] = set()
     claimed: set[Square] = set()
-    required = get_required_deployment(state, side)
+    required = get_required_deployment(state, side) if require_deployment else None
     required_present = False
     for index, command in enumerate(commands):
         issue, participants = _check_command(board, side, command, index)
@@ -230,6 +241,15 @@ def validate_commands(state: GameState, side: Side, commands: Sequence[Command])
                                       f"King {required.piece_id} must deploy to {required.target}.",
                                       piece_id=required.piece_id))
     return ValidationResult(tuple(issues))
+
+
+def get_command_placements(state: GameState, command: Command) -> tuple[tuple[int, Square], ...]:
+    """Project the intended piece destinations of one structurally valid order."""
+    piece = state.pieces[command.piece_id]
+    issue, participants = _check_command(SubmissionBoard.from_state(state), piece.owner, command)
+    if issue is not None:
+        raise ValueError(issue.message)
+    return tuple(zip(participants, placement_targets(command, piece.position)))
 
 
 def _legal_for_piece(

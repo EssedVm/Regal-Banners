@@ -2,7 +2,7 @@
 
 import json
 from collections.abc import Sequence
-from dataclasses import MISSING, dataclass, fields, is_dataclass
+from dataclasses import MISSING, dataclass, fields, is_dataclass, replace
 from enum import StrEnum
 from functools import cache
 from pathlib import Path
@@ -21,8 +21,9 @@ from .rules import (
     PROMOTION_TYPES, displacement, forward, in_home, new_pieces,
 )
 
-FORMAT_VERSION = 1
-RULES_VERSION = "1.1"
+FORMAT_VERSION = 2
+RULES_VERSION = "1.2"
+LEGACY_HEADER = (1, "1.1")
 T = TypeVar("T")
 
 
@@ -143,7 +144,10 @@ def _envelope(kind: str) -> dict[str, object]:
 
 def _read_envelope(value: object, kind: str, fields: set[str]) -> dict[str, object]:
     raw = _object(value, kind)
+    legacy = type(raw.get("version")) is int and (raw["version"], raw.get("rules_version")) == LEGACY_HEADER
     for key, expected in _envelope(kind).items():
+        if legacy and key in ("version", "rules_version"):
+            continue
         if type(raw.get(key)) is not type(expected) or raw.get(key) != expected:
             raise DataFormatError(f"Unsupported {kind}.{key}: {raw.get(key)!r}; expected {expected!r}.")
     _require_keys(raw, fields | _envelope(kind).keys(), kind)
@@ -163,15 +167,21 @@ def state_to_dict(state: GameState) -> dict[str, object]:
         "next_flag_id": state.next_flag_id,
         "en_passant_windows": _encode(state.en_passant_windows),
         "result": _encode(state.result),
+        "flag_clock_offset": state.flag_clock_offset,
+        "inherited_king_points": state.inherited_king_points,
     }
 
 
 def state_from_dict(value: object) -> GameState:
     """Parse a supported state document and check its board and lifecycle invariants."""
-    raw = _read_envelope(value, "state", {
+    fields = {
         "turn", "pieces", "flags", "score", "death_count", "deaths_by_side", "next_flag_id",
         "en_passant_windows", "result",
-    })
+    }
+    legacy = _object(value, "state").get("version") == 1
+    if not legacy:
+        fields |= {"flag_clock_offset", "inherited_king_points"}
+    raw = _read_envelope(value, "state", fields)
     pieces = _record_array(Piece, raw["pieces"], "state.pieces")
     flags = _record_array(Flag, raw["flags"], "state.flags")
     piece_map = {piece.piece_id: piece for piece in pieces}
@@ -185,6 +195,8 @@ def state_from_dict(value: object) -> GameState:
         next_flag_id=_integer(raw, "next_flag_id"),
         en_passant_windows=_record_array(EnPassantWindow, raw["en_passant_windows"], "state.en_passant_windows"),
         result=None if raw["result"] is None else GameResult(_read_value(GameResult, raw["result"], "state.result")),
+        flag_clock_offset=0 if legacy else _integer(raw, "flag_clock_offset"),
+        inherited_king_points=0 if legacy else _integer(raw, "inherited_king_points"),
     )
     _check_state(state)
     return state
@@ -201,6 +213,9 @@ def _check_state(state: GameState) -> None:
     if not 1 <= state.turn <= MAX_TURNS:
         raise DataFormatError("Turn is outside the supported range.")
     completed = state.turn if state.terminal else state.turn - 1
+    if (state.flag_clock_offset < 0 or state.flag_clock_offset % 2 or state.inherited_king_points < 0
+            or (state.inherited_king_points and not state.flag_clock_offset)):
+        raise DataFormatError("Invalid inherited game clocks or score.")
     if state.death_count != state.deaths_by_side.white + state.deaths_by_side.black or min(
         state.deaths_by_side.white, state.deaths_by_side.black, state.score.white, state.score.black,
     ) < 0:
@@ -219,7 +234,9 @@ def _check_state(state: GameState) -> None:
                 (piece.current_type is not piece.base_type and not (piece.promoted and piece.current_type in PROMOTION_TYPES))):
             raise DataFormatError(f"Piece {piece_id} has invalid attributes.")
         if piece.position is None:
-            if (piece.hp != 0 or piece.available_turn is None or not DEPLOY_DELAY < piece.available_turn <= completed + DEPLOY_DELAY
+            minimum = 1 if state.flag_clock_offset else DEPLOY_DELAY + 1
+            if (piece.hp != 0 or piece.available_turn is None
+                    or not minimum <= piece.available_turn <= completed + DEPLOY_DELAY
                     or piece.promoted or piece.castling_right or piece.pawn_double_bonus_turn is not None):
                 raise DataFormatError(f"Piece {piece_id} has invalid off-board state.")
             continue
@@ -253,7 +270,7 @@ def _check_state(state: GameState) -> None:
 def _check_flags(state: GameState, completed: int) -> None:
     if (state.next_flag_id != len(state.flags) + 1 or
             any(not 0 < flag_id < state.next_flag_id for flag_id in state.flags) or
-            (state.flags and completed < FIRST_FLAG_TURN)):
+            (state.flags and completed + state.flag_clock_offset < FIRST_FLAG_TURN)):
         raise DataFormatError("Invalid flag history or next flag ID.")
     reserved: set[str] = set()
     ground: set[str] = set()
@@ -278,7 +295,8 @@ def _check_flags(state: GameState, completed: int) -> None:
         if not valid:
             raise DataFormatError(f"Flag {flag.flag_id} has an invalid position, carrier or spawn square.")
     scored = len(state.flags) - len(reserved)
-    if len(reserved) > FLAG_LIMIT or not scored <= state.score.white + state.score.black <= scored + state.death_count:
+    baseline = scored + state.inherited_king_points
+    if len(reserved) > FLAG_LIMIT or not baseline <= state.score.white + state.score.black <= baseline + state.death_count:
         raise DataFormatError("Flag count and score are inconsistent.")
 
 
@@ -305,7 +323,18 @@ def record_turn(
 
 def replay_game(replay: Replay) -> GameState:
     """Re-execute the orders and verify every event and the complete final state."""
+    verify_replay(replay)
+    return replay.final_state
+
+
+def verify_replay(replay: Replay) -> tuple[TurnResult, ...]:
+    """Verify a recording and return the reconstructed snapshots and results."""
+    return _verify_replay(replay, legacy=False)
+
+
+def _verify_replay(replay: Replay, *, legacy: bool) -> tuple[TurnResult, ...]:
     state = replay.initial_state
+    results = []
     for recorded in replay.turns:
         if recorded.turn != state.turn or state.terminal:
             raise ReplayMismatchError(f"Unexpected recorded turn {recorded.turn}; current turn is {state.turn}.")
@@ -313,12 +342,17 @@ def replay_game(replay: Replay) -> GameState:
             result = resolve_turn(state, recorded.white_commands, recorded.black_commands)
         except InvalidCommandsError as error:
             raise ReplayMismatchError(f"Invalid commands at turn {state.turn}: {error}") from error
-        if result.events != recorded.events:
+        events = result.events
+        if legacy:
+            events = tuple(replace(event, impact_square=None, target_occupant_id=None)
+                           if event.impact_square is not None else event for event in events)
+        if events != recorded.events:
             raise ReplayMismatchError(f"Events differ at turn {state.turn}.")
         state = result.state
+        results.append(result)
     if state != replay.final_state:
         raise ReplayMismatchError("The replay's final state differs from the recorded final state.")
-    return state
+    return tuple(results)
 
 
 def replay_to_dict(replay: Replay) -> dict[str, object]:
@@ -328,8 +362,14 @@ def replay_to_dict(replay: Replay) -> dict[str, object]:
 
 
 def replay_from_dict(value: object) -> Replay:
-    """Parse a replay document. Call replay_game to verify its recorded outcome."""
+    """Parse a replay document, verifying and upgrading legacy event metadata."""
     raw = _read_envelope(value, "replay", {"initial_state", "turns", "final_state"})
+    legacy = raw["version"] == 1
+    header = (raw["version"], raw["rules_version"])
+    for name in ("initial_state", "final_state"):
+        snapshot = _object(raw[name], name)
+        if (snapshot.get("version"), snapshot.get("rules_version")) != header:
+            raise DataFormatError(f"Replay and {name} have different version headers.")
     turns: list[RecordedTurn] = []
     for index, item in enumerate(_array(raw["turns"], "replay.turns")):
         path = f"replay.turns[{index}]"
@@ -340,7 +380,12 @@ def replay_from_dict(value: object) -> Replay:
             _record_array(Command, row["black_commands"], f"{path}.black_commands"),
             _record_array(Event, row["events"], f"{path}.events"),
         ))
-    return Replay(state_from_dict(raw["initial_state"]), tuple(turns), state_from_dict(raw["final_state"]))
+    replay = Replay(state_from_dict(raw["initial_state"]), tuple(turns), state_from_dict(raw["final_state"]))
+    if legacy:
+        verified = _verify_replay(replay, legacy=True)
+        replay = replace(replay, turns=tuple(replace(turn, events=result.events)
+                                            for turn, result in zip(turns, verified, strict=True)))
+    return replay
 
 
 def _read_file(path: str | Path) -> object:
@@ -382,3 +427,13 @@ def save_replay(replay: Replay, path: str | Path) -> None:
 def load_replay(path: str | Path) -> Replay:
     """Load a replay recording from a UTF-8 JSON file."""
     return replay_from_dict(_read_file(path))
+
+
+def load_recording(path: str | Path) -> Replay:
+    """Read either a position or a replay based on its engine envelope."""
+    raw = _object(_read_file(path), "recording")
+    if raw.get("format") == "regal-banners/state":
+        return new_replay(state_from_dict(raw))
+    if raw.get("format") == "regal-banners/replay":
+        return replay_from_dict(raw)
+    raise DataFormatError(f"Unknown recording format: {raw.get('format')!r}.")

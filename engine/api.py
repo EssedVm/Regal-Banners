@@ -1,10 +1,10 @@
 """Rules engine entry points for GUI, bot, and developer tools."""
 
 from .commands import (
-    get_command_limit, get_legal_commands, get_piece_legal_commands, get_required_deployment,
-    validate_commands,
+    get_command_limit, get_command_placements, get_legal_commands, get_piece_legal_commands,
+    get_required_deployment, validate_commands, validate_draft,
 )
-from .lifecycle import evaluate_game_end
+from .lifecycle import evaluate_game_end, restart_from_position
 from .models import GameResult, GameState, Observation, Side
 from .resolver import resolve_turn
 from .rules import new_pieces
@@ -12,7 +12,7 @@ from .rules import new_pieces
 __all__ = [
     "evaluate_game_end", "get_command_limit", "get_game_result", "get_legal_commands",
     "get_observation", "get_piece_legal_commands", "get_required_deployment", "new_game",
-    "resolve_turn", "validate_commands",
+    "get_command_placements", "resolve_turn", "restart_from_position", "validate_commands", "validate_draft",
 ]
 
 
