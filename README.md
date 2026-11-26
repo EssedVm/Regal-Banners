@@ -2,14 +2,18 @@
 
 《王旗》是一款双人同步下令的桌面策略游戏。两位真人共用一台电脑，在同一回合开始局面上分别秘密下令，双方锁定后同时公开并由引擎结算。交旗或击倒对方国王各得 1 分。第 100 回合或累计第 64 次离场所在回合完整结算后，按比分判定胜负或平局。
 
-0.2.0 提供离线桌面游戏、棋盘和离场区操作、英文控制台、谱面、历史观察、悔棋、双向动画和 JSON 存档。第一阶段的独立引擎与调试命令仍可单独安装。第三阶段的 Bot 可通过现有注册和调度接口接入。
+0.3.0 提供离线双人对局、棋盘与离场区操作、控制台、谱面、历史、双向动画和 JSON 存档。支持可信的外部 Bot 插件，可使用 Python 安装或 Windows x64 便携 ZIP。规则引擎和调试命令可单独安装。
 
 - [形式化规则 v1.2](docs/王旗-形式化规则.md)
 - [第二阶段需求与完整控制台命令](docs/王旗-第二阶段-GUI需求文档.md)
 - [维护与验收指南](docs/第二阶段维护与验收.md)
 - [变更日志](CHANGELOG.md)
 
-## 安装与启动
+## Windows 便携版
+
+将 `Regal-Banners-0.3.0-windows-x64.zip` 解压到可写目录，双击其中的 `Regal Banners.exe`。所需运行环境已随包提供，`config.toml`、`bot/`、`saves/` 与 `logs/` 解压后即可使用。关闭游戏后可整体移动该目录。升级和旧数据导入见包内说明。[用户使用说明](packaging/windows/用户使用说明.md)
+
+## Python 安装与启动
 
 需要 Python 3.12 或更新版本，以及对应平台的 PySide6 Essentials wheel。实际验证环境为 Windows 11 x64（构建 26200）、Python 3.12.14、PySide6 Essentials 6.12.0。GUI 依赖声明为 `PySide6-Essentials>=6.8,<7`，其中包含 Qt Widgets、Qt SVG 和 Qt Test。安装后，游戏及随包 SVG 均可离线使用。[PySide6 Essentials 的模块与许可](https://pypi.org/project/PySide6-Essentials/)
 
@@ -89,8 +93,9 @@ Windows 的默认数据目录位于系统的 Local AppData 目录下，与旧版
 | --- | --- |
 | [engine/](engine/) | 规则、不可变快照、验证、确定性结算、结构化事件、版本化存档及调试 CLI。仅用标准库。 |
 | [game_session/](game_session/) | 实时局面、历史、每方草稿和锁定、玩家组合、Bot 注册和异步调度。依赖引擎。 |
-| [game_app/](game_app/) | 数据目录、配置 schema、默认 TOML、迁移和初始化入口。可独立于 Qt、会话和规则引擎使用。 |
+| [game_app/](game_app/) | 数据目录、配置、初始化、外部 Bot 发现及进程通信。目录和配置功能可独立使用。 |
 | [gui/](gui/) | Qt 入口、界面、控制台、动画、谱面和随包 SVG。界面使用应用层提供的配置，经会话和引擎公共接口操作对局。 |
+| [packaging/windows/](packaging/windows/) | Windows 便携包构建、依赖锁定、用户说明及验收脚本。 |
 | [tests/](tests/) | 引擎回归、应用初始化和配置、控制台和会话、时间轴以及 Qt Widgets 集成测试。 |
 
 `gui/orders.py` 集中解释鼠标和文字下令，`gui/controller.py` 把命令交给 `Match.set_draft` 或 `Match.commit`。会话在接收草稿时固化命令容器，双方锁定后调用一次 `record_turn`，更新真实快照和公开历史。查询与存档使用完整快照，Qt 动画使用独立的 `BoardView` 绘制数据。读档在后台建立 `VerifiedReplay`，得到用户确认后由会话同时更新正式局面、历史和游标。
@@ -145,4 +150,6 @@ python -m pip install build
 python -m build
 ```
 
-随包 SVG 为项目原创，替换方式和署名位置见[素材说明](gui/assets/LICENSES.md)。本阶段交付 Python 包和启动入口。正式 Bot 算法与独立 EXE 安装包留待后续。
+构建同一提交的 Python 包和 Windows 便携 ZIP 时，使用 Windows 11 x64、64 位 CPython 3.12.14 和 Git 执行 `python packaging/windows/build_release.py`。构建器使用锁定依赖，输出 ZIP、wheel、sdist、构建记录和 SHA-256 校验文件。依赖已下载时可用 `--wheelhouse` 离线构建。[构建与验收说明](docs/第二阶段维护与验收.md#构建-windows-便携包)
+
+随包 SVG 为项目原创，替换方式和署名位置见 [素材说明](gui/assets/LICENSES.md)。正式 Bot 算法留待后续。
