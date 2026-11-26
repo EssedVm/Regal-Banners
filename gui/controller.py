@@ -10,7 +10,7 @@ from engine import (
     Command, GameState, PieceType, Side, get_command_limit, get_required_deployment, restart_from_position,
     validate_draft,
 )
-from engine.serialization import Replay, VerifiedReplay, load_recording, save_replay, save_state
+from engine.serialization import Replay, VerifiedReplay, load_verified_recording, save_replay, save_state
 from game_session import Bot, Match, MatchError, Turn
 
 from .animation import Mark, Transition, history_marks, order_marks
@@ -280,7 +280,7 @@ class Controller:
 
     def start_load(self, path: Path) -> str:
         def read() -> tuple[VerifiedReplay, Path]:
-            return VerifiedReplay(load_recording(path)), path
+            return load_verified_recording(path), path
 
         self.loading = self._files.submit(read)
         return f'Validating "{path.name}"…'

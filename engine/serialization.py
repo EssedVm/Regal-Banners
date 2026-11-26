@@ -2,7 +2,7 @@
 
 import json
 from collections.abc import Sequence
-from dataclasses import MISSING, dataclass, field, fields, is_dataclass, replace
+from dataclasses import MISSING, InitVar, dataclass, field, fields, is_dataclass, replace
 from enum import StrEnum
 from functools import cache
 from pathlib import Path
@@ -62,13 +62,23 @@ class Replay:
 
 @dataclass(frozen=True, slots=True)
 class VerifiedReplay:
-    """A recording paired with the results of verifying its own turns."""
+    """A recording with validated endpoints and its reconstructed turn results."""
 
     replay: Replay
     results: tuple[TurnResult, ...] = field(init=False)
+    _legacy: InitVar[bool] = field(default=False, kw_only=True)
 
-    def __post_init__(self) -> None:
-        object.__setattr__(self, "results", verify_replay(self.replay))
+    def __post_init__(self, _legacy: bool) -> None:
+        replay = self.replay
+        _check_state(replay.initial_state)
+        if replay.final_state is not replay.initial_state:
+            _check_state(replay.final_state)
+        results = _verify_replay(replay, legacy=_legacy)
+        if _legacy:
+            turns = tuple(replace(turn, events=result.events)
+                          for turn, result in zip(replay.turns, results, strict=True))
+            object.__setattr__(self, "replay", replace(replay, turns=turns))
+        object.__setattr__(self, "results", results)
 
 
 def _encode(value: object) -> object:
@@ -229,7 +239,7 @@ def _integer(raw: dict[str, object], key: str, prefix: str = "state") -> int:
 
 
 def _check_state(state: GameState) -> None:
-    if not 1 <= state.turn <= MAX_TURNS:
+    if type(state.turn) is not int or not 1 <= state.turn <= MAX_TURNS:
         raise DataFormatError("Turn is outside the supported range.")
     completed = state.turn if state.terminal else state.turn - 1
     if (state.flag_clock_offset < 0 or state.flag_clock_offset % 2 or state.inherited_king_points < 0
@@ -247,10 +257,11 @@ def _check_state(state: GameState) -> None:
     occupied: set[str] = set()
     for piece_id, piece in state.pieces.items():
         initial = original[piece_id]
-        if (piece.owner, piece.base_type, piece.initial_square) != (initial.owner, initial.base_type, initial.initial_square):
+        if (piece.piece_id != piece_id or piece.owner is not initial.owner or piece.base_type is not initial.base_type
+                or piece.initial_square != initial.initial_square):
             raise DataFormatError(f"Piece {piece_id} has an invalid permanent identity.")
-        if (piece.max_hp != initial.max_hp or
-                (piece.current_type is not piece.base_type and not (piece.promoted and piece.current_type in PROMOTION_TYPES))):
+        if (piece.max_hp != initial.max_hp or not isinstance(piece.current_type, PieceType)
+                or (piece.current_type is not piece.base_type and not (piece.promoted and piece.current_type in PROMOTION_TYPES))):
             raise DataFormatError(f"Piece {piece_id} has invalid attributes.")
         if piece.position is None:
             minimum = 1 if state.flag_clock_offset else DEPLOY_DELAY + 1
@@ -294,8 +305,8 @@ def _check_flags(state: GameState, completed: int) -> None:
     reserved: set[str] = set()
     ground: set[str] = set()
     carriers: set[int] = set()
-    for flag in state.flags.values():
-        valid = flag.spawn_square in CENTER_SQUARES
+    for flag_id, flag in state.flags.items():
+        valid = flag.flag_id == flag_id and isinstance(flag.status, FlagStatus) and flag.spawn_square in CENTER_SQUARES
         if flag.status is not FlagStatus.SCORED:
             valid = valid and flag.spawn_square not in reserved
             reserved.add(flag.spawn_square)
@@ -382,6 +393,11 @@ def replay_to_dict(replay: Replay) -> dict[str, object]:
 
 def replay_from_dict(value: object) -> Replay:
     """Parse a replay document, verifying and upgrading legacy event metadata."""
+    replay, legacy = _parse_replay(value)
+    return VerifiedReplay(replay, _legacy=True).replay if legacy else replay
+
+
+def _parse_replay(value: object) -> tuple[Replay, bool]:
     raw = _read_envelope(value, "replay", {"initial_state", "turns", "final_state"})
     legacy = raw["version"] == 1
     header = (raw["version"], raw["rules_version"])
@@ -399,12 +415,7 @@ def replay_from_dict(value: object) -> Replay:
             _record_array(Command, row["black_commands"], f"{path}.black_commands"),
             _record_array(Event, row["events"], f"{path}.events"),
         ))
-    replay = Replay(state_from_dict(raw["initial_state"]), tuple(turns), state_from_dict(raw["final_state"]))
-    if legacy:
-        verified = _verify_replay(replay, legacy=True)
-        replay = replace(replay, turns=tuple(replace(turn, events=result.events)
-                                            for turn, result in zip(turns, verified, strict=True)))
-    return replay
+    return Replay(state_from_dict(raw["initial_state"]), tuple(turns), state_from_dict(raw["final_state"])), legacy
 
 
 def _read_file(path: str | Path) -> object:
@@ -450,9 +461,20 @@ def load_replay(path: str | Path) -> Replay:
 
 def load_recording(path: str | Path) -> Replay:
     """Read either a position or a replay based on its engine envelope."""
+    replay, legacy = _read_recording(path)
+    return VerifiedReplay(replay, _legacy=True).replay if legacy else replay
+
+
+def load_verified_recording(path: str | Path) -> VerifiedReplay:
+    """Read a position or a replay and reconstruct its results in one pass."""
+    replay, legacy = _read_recording(path)
+    return VerifiedReplay(replay, _legacy=legacy)
+
+
+def _read_recording(path: str | Path) -> tuple[Replay, bool]:
     raw = _object(_read_file(path), "recording")
     if raw.get("format") == "regal-banners/state":
-        return new_replay(state_from_dict(raw))
+        return new_replay(state_from_dict(raw)), False
     if raw.get("format") == "regal-banners/replay":
-        return replay_from_dict(raw)
+        return _parse_replay(raw)
     raise DataFormatError(f"Unknown recording format: {raw.get('format')!r}.")

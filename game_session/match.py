@@ -46,6 +46,8 @@ class _Task:
 
 
 def _search(bot: Bot, request: SearchRequest) -> tuple[Command, ...]:
+    if request.cancelled.is_set():
+        return ()
     result = bot.search(request)
     if not isinstance(result, Sequence) or isinstance(result, (str, bytes, bytearray)):
         raise MatchError("A Bot must return a sequence of commands.")
@@ -54,11 +56,13 @@ def _search(bot: Bot, request: SearchRequest) -> tuple[Command, ...]:
 
 class Match:
     def __init__(self, registry: BotRegistry | None = None, state: GameState | None = None) -> None:
+        self._replay = VerifiedReplay(new_replay(state)).replay
         self.registry = registry if registry is not None else BotRegistry()
         self._players = {side: _Player() for side in Side}
         self._workers = ThreadPoolExecutor(max_workers=2, thread_name_prefix="regal-bot")
         self._tasks: dict[Side, _Task] = {}
-        self._replay = new_replay(state)
+        self._failed_starts: set[Side] = set()
+        self._closed = False
         self._turns: list[Turn] = []
         self._cursor: int | None = None
         self.running = False
@@ -156,6 +160,7 @@ class Match:
         return side
 
     def change_player(self, side: Side, bot: Bot | None) -> None:
+        self._require_open()
         self._cancel(side)
         self._players[side] = _Player(
             bot, bot.depth.default if bot and bot.depth else None, bot.time.default if bot and bot.time else None,
@@ -176,18 +181,28 @@ class Match:
 
     def _start(self, side: Side) -> None:
         player = self._players[side]
-        if player.bot is None or self.live.terminal:
+        position = self.live
+        if player.bot is None or position.terminal:
             return
         cancelled = Event()
-        request = SearchRequest(get_observation(self.live, side), player.depth, player.time, cancelled)
-        self._tasks[side] = _Task(self.live, self._workers.submit(_search, player.bot, request), cancelled)
+        request = SearchRequest(get_observation(position, side), player.depth, player.time, cancelled)
+        try:
+            future = self._workers.submit(_search, player.bot, request)
+        except (RuntimeError, OSError):
+            # An executor can queue work before failing to start a worker.
+            cancelled.set()
+            self._failed_starts.add(side)
+        else:
+            self._tasks[side] = _Task(position, future, cancelled)
 
     def _cancel(self, side: Side) -> None:
+        self._failed_starts.discard(side)
         if task := self._tasks.pop(side, None):
             task.cancelled.set()
             task.future.cancel()
 
     def repeat(self, side: Side | None = None) -> bool:
+        self._require_open()
         targets = tuple(candidate for candidate in Side if (side is None or side is candidate)
                         and self.bot(candidate) is not None)
         for candidate in targets:
@@ -198,7 +213,8 @@ class Match:
         return bool(targets)
 
     def poll(self) -> tuple[str, ...]:
-        messages = []
+        failures = self._failed_starts
+        self._failed_starts = set()
         for side, task in tuple(self._tasks.items()):
             if not task.future.done():
                 continue
@@ -213,15 +229,17 @@ class Match:
                     raise MatchError("Invalid submission.")
             except Exception:
                 # Bot exceptions and invalid submission details can include secret orders.
-                messages.append(f"{side.title()} Bot search failed. Use repeat {side.lower()} to retry.")
+                failures.add(side)
                 continue
             self._players[side].orders, self._players[side].ready = orders, True
-        return tuple(messages)
+        return tuple(f"{side.title()} Bot search failed. Use repeat {side.lower()} to retry."
+                     for side in Side if side in failures)
 
     def pause(self) -> None:
         self.running = self.stepping = False
 
     def settle(self, *, blocked: bool = False) -> Turn | None:
+        self._require_open()
         if (blocked or self._cursor is not None or self.live.terminal
                 or not all(self.ready(side) for side in Side)
                 or (self.self_play and not (self.running or self.stepping))):
@@ -240,10 +258,12 @@ class Match:
         for side, player in self._players.items():
             self._cancel(side)
             player.orders, player.ready = (), False
+        for side in self._players:
             self._start(side)
 
     def replace(self, replay: Replay | VerifiedReplay) -> None:
         """Install a replay together with the display history verified from that replay."""
+        self._require_open()
         verified = replay if isinstance(replay, VerifiedReplay) else VerifiedReplay(replay)
         recording = verified.replay
         previous = recording.initial_state
@@ -259,6 +279,7 @@ class Match:
         self.replace(new_replay(state))
 
     def takeback(self) -> Turn:
+        self._require_open()
         if not self._turns:
             raise MatchError("No turn to undo.")
         turn = self._turns.pop()
@@ -268,7 +289,14 @@ class Match:
         self._reset_orders()
         return turn
 
+    def _require_open(self) -> None:
+        if self._closed:
+            raise MatchError("The match is closed.")
+
     def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
         for side in Side:
             self._cancel(side)
         self._workers.shutdown(wait=False, cancel_futures=True)

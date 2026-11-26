@@ -20,11 +20,11 @@ def _preferred(candidates: Iterable[Command]) -> tuple[Command, ...]:
 
 def text_order(state: GameState, piece_id: int, target: Square, promotion: PieceType | None) -> Command:
     """Interpret an origin/target order, leaving invalid guesses to the engine validator."""
+    action = Action.MOVE if state.turn_type is TurnType.MOVE else Action.ATTACK
     choices = _preferred(command for command in get_piece_legal_commands(state, piece_id)
-                         if command.target == target)
+                         if command.target == target and command.action in (action, Action.CASTLE, Action.PAWN_SWAP))
     if choices:
         return replace(choices[0], promotion=promotion)
-    action = Action.MOVE if state.turn_type is TurnType.MOVE else Action.ATTACK
     return Command(piece_id, action, target, promotion)
 
 

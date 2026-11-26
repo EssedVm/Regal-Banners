@@ -1,6 +1,6 @@
 from dataclasses import replace
 
-from engine import Action, Command, EventType, Flag, FlagStatus, GameState, Side, new_game, resolve_turn
+from engine import Action, Command, EventType, Flag, FlagStatus, GameState, new_game, resolve_turn
 from game_session import Match, Turn
 from gui.animation import BoardView, build_timeline, history_marks, timeline_for_turn
 from gui.config import Config
@@ -111,9 +111,24 @@ def test_score_surfaces_use_the_recorded_amount_for_departure_and_delivery():
         turn = Turn(before, replace(result, state=replace(result.state, score=score), events=events))
         assert any(expected in line.text for line in notation(turn))
         assert f"+{amount} points" in turn_log(turn)
-        axis = timeline_for_turn(turn)
-        assert axis.sample(axis.duration).shown.score[Side.WHITE] == score.white
-        assert axis.sample(axis.duration, reverse=True).shown.score == before.score
+        for stepped in (True, False):
+            axis = timeline_for_turn(turn, stepped=stepped)
+            index, = (index for index, segment in enumerate(axis.segments) if segment.before.score != segment.after.score)
+            assert index < len(axis.segments) - 1
+            segment = axis.segments[index]
+            if result is attack:
+                assert segment.before.pieces[king.piece_id].on_board and not segment.after.pieces[king.piece_id].on_board
+            else:
+                assert carrier.piece_id in segment.before.carriers and carrier.piece_id not in segment.after.carriers
+            start = sum(previous.duration for previous in axis.segments[:index])
+            before_event = start + segment.duration * .25
+            after_event = start + segment.duration * .75
+            assert axis.sample(before_event).shown.score == before.score
+            assert axis.sample(after_event).shown.score == score
+            assert axis.sample(axis.duration - after_event, reverse=True).shown.score == score
+            assert axis.sample(axis.duration - before_event, reverse=True).shown.score == before.score
+            assert axis.sample(axis.duration).shown.score == score
+            assert axis.sample(axis.duration, reverse=True).shown.score == before.score
 
 
 def test_animation_modes_and_cancellation_never_change_results(tmp_path):

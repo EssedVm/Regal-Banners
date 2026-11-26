@@ -7,7 +7,8 @@ from time import monotonic, sleep
 
 import pytest
 
-from engine import Action, Command, Flag, FlagStatus, Side, new_game
+from engine import Action, Command, Flag, FlagStatus, Side, SideTotals, new_game
+from engine import serialization
 from engine.serialization import load_replay, load_state, new_replay, record_turn, replay_to_dict
 from game_session import Bot, BotRegistry, Match, SearchParameter
 from gui.animation import BoardView, timeline_for_turn
@@ -96,7 +97,8 @@ def test_required_deploy_once_per_stage(game):
     king = before.board["e1"]
     pieces = dict(before.pieces)
     pieces[king.piece_id] = replace(king, position=None, hp=0, available_turn=11, castling_right=False)
-    app.match.new(replace(before, turn=11, pieces=pieces))
+    app.match.new(replace(before, turn=11, pieces=pieces, death_count=1,
+                          deaths_by_side=SideTotals(1), score=SideTotals(black=1)))
     app.tick()
     assert app.match.draft() == (Command(king.piece_id, Action.DEPLOY, "e1"),)
     console.submit("order clear")
@@ -197,7 +199,7 @@ def test_save_position_and_game_restore_distinct_positions(game, tmp_path):
     assert app.match.cursor is None and not app.match.draft()
 
 
-def test_legacy_score_replay_loads_for_log_history_and_animation(game, tmp_path):
+def test_legacy_score_replay_loads_for_log_history_and_animation(game, tmp_path, monkeypatch):
     app, console, choices = game
     opening = new_game()
     pawn = opening.board["c2"]
@@ -216,11 +218,21 @@ def test_legacy_score_replay_loads_for_log_history_and_animation(game, tmp_path)
     path = tmp_path / "Legacy game.json"
     path.write_text(json.dumps(data), encoding="utf-8")
 
+    verified_turns = []
+    resolve_turn = serialization.resolve_turn
+
+    def track_replay(state, white_commands, black_commands):
+        verified_turns.append(state.turn)
+        return resolve_turn(state, white_commands, black_commands)
+
+    monkeypatch.setattr(serialization, "resolve_turn", track_replay)
     choices.append(path)
     console.submit("load browse")
     wait_for(lambda: app.confirmation is not None, app)
+    assert verified_turns == [17]
     console.submit("yes")
     console.submit("inspect 17")
+    assert verified_turns == [17]
     turn, = app.match.turns
     assert app.match.replay == replay and turn.result == result
     assert "+1 point" in text(console)
@@ -406,7 +418,7 @@ def test_special_target_projection_from_engine(game):
     other = before.board["b2"]
     pieces[pawn.piece_id] = replace(pawn, position="a3")
     pieces[other.piece_id] = replace(other, position="a2")
-    state = replace(before, pieces=pieces,
+    state = replace(before, turn=11, pieces=pieces,
                     flags={1: Flag(1, "c4", FlagStatus.CARRIED, carrier_id=pawn.piece_id)}, next_flag_id=2)
     app.match.new(state)
     assert app.mouse_targets(pawn.piece_id)["a2"][0].action is Action.PAWN_SWAP

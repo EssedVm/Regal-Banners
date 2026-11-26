@@ -12,8 +12,8 @@ from PySide6.QtCore import QPoint, QPointF, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from engine import Action, Flag, FlagStatus, PieceType, Side, new_game
-from game_session import Match
+from engine import Action, Flag, FlagStatus, PieceType, Side, SideTotals, new_game
+from game_session import Match, MatchError
 from gui.animation import BoardView
 from gui.config import Config
 from gui.controller import Controller
@@ -108,8 +108,8 @@ def test_promotion_cancel_and_deployment_use_shared_gestures(window, qt):
     pawn, knight = state.board["a2"], state.board["g1"]
     pieces = dict(state.pieces)
     pieces[pawn.piece_id] = replace(pawn, position="a6", has_moved_since_deploy=True)
-    pieces[knight.piece_id] = replace(knight, position=None, hp=0, available_turn=1)
-    window.app.match.new(replace(state, pieces=pieces))
+    pieces[knight.piece_id] = replace(knight, position=None, hp=0, available_turn=11)
+    window.app.match.new(replace(state, turn=11, pieces=pieces, death_count=1, deaths_by_side=SideTotals(1)))
     window.resize(*window.minimumSize().toTuple())
     qt.processEvents()
     window.refresh()
@@ -138,6 +138,11 @@ def test_promotion_cancel_and_deployment_use_shared_gestures(window, qt):
     panel = window.promotion.panel()
     QTest.mouseClick(window.promotion, LEFT, pos=QPoint(int(panel.left()) + 10, int(panel.center().y())))
     assert not window.app.match.draft()
+    coordinate_order = window.app.command_for(knight.piece_id, "g1", None)
+    assert coordinate_order.action is Action.MOVE
+    with pytest.raises(MatchError, match="off the board"):
+        window.app.edit(coordinate_order)
+    assert not window.app.match.draft()
     offboard = window.offboards[Side.WHITE]
     off_center = QPoint(OFFBOARD_CELL // 2, offboard.height() - OFFBOARD_CELL // 2)
     assert offboard.piece_at(QPointF(off_center)) == knight.piece_id
@@ -157,7 +162,7 @@ def test_pickup_by_click_and_drag_and_esc_confirmation(window):
     pieces = dict(state.pieces)
     pieces[piece.piece_id] = replace(piece, position="d4")
     flag = Flag(1, "d4", FlagStatus.GROUND, "d4")
-    window.app.match.new(replace(state, pieces=pieces, flags={1: flag}, turn=20))
+    window.app.match.new(replace(state, turn=20, pieces=pieces, flags={1: flag}, next_flag_id=2))
     window.refresh()
     click(window, "d4")
     click(window, "d4")
