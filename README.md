@@ -56,7 +56,7 @@ save game
 
 ## 配置、存档与故障排查
 
-Windows 的默认数据目录位于系统的 Local AppData 目录下，与旧版 Qt 入口一致。系统查询失败时使用绝对的 `LOCALAPPDATA` 或用户目录下的 `AppData\Local`，再附加 `Regal Banners`。macOS 为 `~/Library/Application Support/Regal Banners`，Linux 为 `$XDG_DATA_HOME/Regal Banners`，未设置绝对 `XDG_DATA_HOME` 时使用 `~/.local/share/Regal Banners`。数据目录包含 `config.toml`、`saves/`、`bot/` 和 `logs/`。`bot/` 和 `logs/` 为后续插件加载及日志功能预留。
+Windows 的默认数据目录位于系统的 Local AppData 目录下，与旧版 Qt 入口一致。系统查询失败时使用绝对的 `LOCALAPPDATA` 或用户目录下的 `AppData\Local`，再附加 `Regal Banners`。macOS 为 `~/Library/Application Support/Regal Banners`，Linux 为 `$XDG_DATA_HOME/Regal Banners`，未设置绝对 `XDG_DATA_HOME` 时使用 `~/.local/share/Regal Banners`。数据目录包含 `config.toml`、`saves/`、`bot/` 和 `logs/`。
 
 默认存取档路径为 `saves`，默认 Bot 路径为 `bot`。相对路径从 `config.toml` 所在目录解析，绝对路径继续指向原位置。输入 `config get save.directory` 或 `config get load.directory` 可查看配置值。程序会验证没有 `config_version` 的旧文件并备份原件，再写入 `config_version = 1`。Windows 旧配置中能按配置文件位置确定目标的盘符相对路径，会保存为指向同一目标的绝对路径。备份使用 `config.toml.bak` 或 `.bak.N`，重试迁移时复用内容相同的已有备份。
 
@@ -76,6 +76,12 @@ Windows 的默认数据目录位于系统的 Local AppData 目录下，与旧版
 - 桌面入口找不到 Qt 时，确认启动和安装用了同一虚拟环境，再执行该环境的 `python -m pip install ".[gui]"`。用 `python -m gui` 可查看启动错误。
 - 棋盘无法下令时，确认当前为真人下令阶段。观察结束用 `view live` 恢复权限，动画期间可继续查询或浏览谱面。
 - 读档报告版本或重放错误时，保留原 JSON。用 `python -m engine replay 文件名` 检查完整对局的第一个不一致回合。单局面可用 `python -m engine show 文件名` 检查。
+
+## 外部 Bot
+
+将可信的单文件 `.py` 放进 `bot/` 后重新启动。发现完成后，用控制台的 `bots` 列出可用 Bot，用 `player black <ID>` 选择并确认。默认双方由真人操作。加载和搜索诊断见 `logs/bots.log`。失败的一方可用 `repeat black` 重试，或用 `player black human` 切回真人。
+
+插件在独立工作进程以当前用户权限运行。接口示例和兼容范围见 [Bot 接入与维护](docs/第二阶段维护与验收.md#接入-bot)。
 
 ## 开发入口
 

@@ -45,14 +45,18 @@ class BotRegistry:
         self._bots: dict[str, Bot] = {}
 
     def register(self, bot: Bot) -> None:
+        if not isinstance(bot, Bot):
+            raise ValueError("Expected a Bot instance.")
         key = bot.bot_id
-        if not re.fullmatch(r"[a-z][a-z0-9_-]*", key) or key == "human" or key in self._bots:
+        if not isinstance(key, str) or not re.fullmatch(r"[a-z][a-z0-9_-]*", key) or key == "human" or key in self._bots:
             raise ValueError(f"Invalid or duplicate Bot ID: {key}.")
-        if not bot.name.strip() or not callable(bot.search):
+        if not isinstance(bot.name, str) or not bot.name.strip() or not bot.name.isprintable() or not callable(bot.search):
             raise ValueError("A Bot requires a name and callable search.")
         for name in ("depth", "time"):
             parameter = getattr(bot, name)
             if parameter is not None:
+                if not isinstance(parameter, SearchParameter):
+                    raise ValueError(f"{name.title()} requires a SearchParameter.")
                 parameter.validate(name, parameter.default)
                 parameter.validate(name, parameter.minimum)
                 parameter.validate(name, parameter.maximum)

@@ -1,6 +1,7 @@
 import os
 import sys
 from dataclasses import replace
+from time import monotonic
 
 import pytest
 
@@ -88,6 +89,62 @@ def test_first_window_uses_initialized_configuration(qt, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     assert entry.main(argv=["--data-dir", str(data)]) == 0
     assert observed == {"orientation": "h1", "assets": 13}
+
+
+def test_real_gui_discovers_selects_and_runs_an_external_bot(qt, tmp_path, monkeypatch):
+    from gui import __main__ as entry
+
+    bots = tmp_path / "players"
+    bots.mkdir()
+    (tmp_path / "config.toml").write_text(
+        'config_version = 1\n[bot]\ndirectory = "players"\n[animation]\nenabled = false\n', encoding="utf-8",
+    )
+    (bots / "fixture.py").write_text(
+        'from engine import Action, Command\nfrom game_session import Bot\nBOT_API_VERSION = 1\n'
+        'def search(request):\n'
+        '    if request.observation.state.turn == 1:\n'
+        '        pawn = request.observation.state.board["e7"]\n'
+        '        return [Command(pawn.piece_id, Action.MOVE, "e5")]\n'
+        '    return []\n'
+        'def create_bot():\n    return Bot("fixture", "Fixture Bot", search)\n', encoding="utf-8",
+    )
+    observed = []
+
+    def create_window(controller):
+        window = Window(controller)
+        wait = QTimer(window)
+        deadline = monotonic() + 8
+        stage = 0
+
+        def check_window():
+            nonlocal stage
+            if monotonic() >= deadline:
+                window.close()
+                return
+            match = controller.match
+            if stage == 0 and match.registry.available():
+                command(window, "bots")
+                observed.append("fixture · Fixture Bot" in window.output.toPlainText())
+                assert match.bot(Side.BLACK) is None
+                command(window, "player black fixture")
+                command(window, "yes")
+                command(window, "order e2 e4")
+                command(window, "commit")
+                stage = 1
+            if stage == 1 and match.live.turn == 2:
+                observed.append(match.live.board["e5"].owner is Side.BLACK)
+                window.close()
+
+        wait.timeout.connect(check_window)
+        wait.start(30)
+        return window
+
+    monkeypatch.setattr(entry, "QApplication", lambda argv: qt)
+    monkeypatch.setattr(entry, "Window", create_window)
+    assert entry.main(argv=["--data-dir", str(tmp_path)]) == 0
+    assert observed == [True, True]
+    log = (tmp_path / "logs" / "bots.log").read_text(encoding="utf-8")
+    assert "Registered Bot fixture" in log and "e2 e4" not in log
 
 
 def test_click_drag_toggle_privacy_and_record_navigation(window, monkeypatch):
