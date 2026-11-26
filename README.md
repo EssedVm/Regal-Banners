@@ -23,6 +23,16 @@ py -3.12 -m venv .venv
 
 升级已有安装时使用 `.\.venv\Scripts\python.exe -m pip install --upgrade ".[gui]"`。也可以用同一虚拟环境执行 `python -m gui`。macOS 和 Linux 使用 `python3 -m venv .venv`，虚拟环境入口位于 `.venv/bin/`。
 
+要在打开窗口前生成完整配置和数据目录，安装后运行 `.\.venv\Scripts\regal-banners-init.exe`。也可以为初始化和启动指定同一个绝对路径，例如在 PowerShell 中运行下列命令。首次启动同样会自动初始化，已有数据会保留。
+
+```powershell
+$gameData = Join-Path (Get-Location) 'Game Data'
+.\.venv\Scripts\regal-banners-init.exe --data-dir $gameData
+.\.venv\Scripts\regal-banners-gui.exe --data-dir $gameData
+```
+
+`[gui]` 安装会带上配置所需的依赖。只需要在没有 Qt 的环境中生成或校验配置时，可以安装 `.[app]` 并使用 `regal-banners-init`。
+
 ## 本地双人操作
 
 1. 启动后进入标准开局，由白方操作。点己方棋子再点目标，或将棋子拖到目标。移动回合下达移动、易位或换位命令，动作回合下达攻击或拾旗命令。拾旗可再次点击己方棋子所在的有旗格。
@@ -46,7 +56,9 @@ save game
 
 ## 配置、存档与故障排查
 
-Windows 默认配置文件为 `%LOCALAPPDATA%\Regal Banners\config.toml`，默认存档目录为同目录下的 `saves\`。其他系统使用 Qt 的 `AppLocalDataLocation`。输入 `config get save.directory` 或 `config get load.directory` 可查看目录设置。相对路径从 `config.toml` 所在目录解析。
+Windows 的默认数据目录为 `%LOCALAPPDATA%\Regal Banners`，macOS 为 `~/Library/Application Support/Regal Banners`，Linux 为 `$XDG_DATA_HOME/Regal Banners`，未设置绝对 `XDG_DATA_HOME` 时使用 `~/.local/share/Regal Banners`。数据目录包含 `config.toml`、`saves/`、`bot/` 和 `logs/`。`bot/` 和 `logs/` 为后续插件加载及日志功能预留。
+
+默认存取档路径为 `saves`，默认 Bot 路径为 `bot`。相对路径从 `config.toml` 所在目录解析，绝对路径继续指向原位置。输入 `config get save.directory` 或 `config get load.directory` 可查看配置值。复制旧配置到选定的数据目录后，程序会验证没有 `config_version` 的旧文件，将原件备份为 `config.toml.bak`（已有同名备份时使用 `.bak.1` 等），再写入 `config_version = 1`。
 
 | 操作 | 示例 |
 | --- | --- |
@@ -59,6 +71,8 @@ Windows 默认配置文件为 `%LOCALAPPDATA%\Regal Banners\config.toml`，默�
 
 存档只记录规则状态、已结算历史和公开事件。读取失败时当前对局保持原样。配置可用文本编辑器修改，执行 `config reload` 后生效，校验失败时继续使用原有效配置。
 
+外部修改后请先执行 `config reload`，再使用 `config set` 或 `config reset`。启动发现配置损坏或版本不兼容时，控制台会指出文件和原因，并使用默认设置。修正原文件后可重载。运行中误删配置时，`config reload` 可恢复最近一次有效的配置文件。
+
 - 桌面入口找不到 Qt 时，确认启动和安装用了同一虚拟环境，再执行该环境的 `python -m pip install ".[gui]"`。用 `python -m gui` 可查看启动错误。
 - 棋盘无法下令时，确认当前为真人下令阶段。观察结束用 `view live` 恢复权限，动画期间可继续查询或浏览谱面。
 - 读档报告版本或重放错误时，保留原 JSON。用 `python -m engine replay 文件名` 检查完整对局的第一个不一致回合。单局面可用 `python -m engine show 文件名` 检查。
@@ -69,8 +83,9 @@ Windows 默认配置文件为 `%LOCALAPPDATA%\Regal Banners\config.toml`，默�
 | --- | --- |
 | [engine/](engine/) | 规则、不可变快照、验证、确定性结算、结构化事件、版本化存档及调试 CLI。仅用标准库。 |
 | [game_session/](game_session/) | 实时局面、历史、每方草稿和锁定、玩家组合、Bot 注册和异步调度。依赖引擎。 |
-| [gui/](gui/) | Qt 入口、界面、控制台、动画、谱面、配置和随包 SVG。GUI 控制层通过会话和引擎公共接口操作。 |
-| [tests/](tests/) | 引擎回归、控制台和会话、时间轴以及 Qt Widgets 集成测试。 |
+| [game_app/](game_app/) | 数据目录、配置 schema、默认 TOML、迁移和初始化入口。可独立于 Qt、会话和规则引擎使用。 |
+| [gui/](gui/) | Qt 入口、界面、控制台、动画、谱面和随包 SVG。界面使用应用层提供的配置，经会话和引擎公共接口操作对局。 |
+| [tests/](tests/) | 引擎回归、应用初始化和配置、控制台和会话、时间轴以及 Qt Widgets 集成测试。 |
 
 `gui/orders.py` 集中解释鼠标和文字下令，`gui/controller.py` 把命令交给 `Match.set_draft` 或 `Match.commit`。会话在接收草稿时固化命令容器，双方锁定后调用一次 `record_turn`，更新真实快照和公开历史。查询与存档使用完整快照，Qt 动画使用独立的 `BoardView` 绘制数据。读档在后台建立 `VerifiedReplay`，得到用户确认后由会话同时更新正式局面、历史和游标。
 
@@ -116,6 +131,7 @@ python -m engine replay game.json
 
 ```powershell
 python -m pip install -e ".[gui,test]"
+python -m pytest -q tests/game_app
 python -m pytest -q tests/gui/test_controller.py tests/gui/test_animation.py
 python -m pytest -q tests/gui/test_widgets.py
 python -m pytest -q

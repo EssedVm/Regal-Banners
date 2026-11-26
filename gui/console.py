@@ -8,9 +8,9 @@ from pathlib import Path
 from typing import Callable
 
 from engine import DEFAULT_PROMOTION, PROMOTION_TYPES, Action, Command, PieceType, Side
+from game_app.config import display
 from game_session import MatchError
 
-from .config import display
 from .controller import Controller
 from .errors import error_text
 from .record import piece_text, reason_text, turn_log

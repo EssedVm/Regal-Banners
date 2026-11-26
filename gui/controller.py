@@ -11,10 +11,10 @@ from engine import (
     validate_draft,
 )
 from engine.serialization import Replay, VerifiedReplay, load_verified_recording, save_replay, save_state
+from game_app.config import Config
 from game_session import Bot, Match, MatchError, Turn
 
 from .animation import Mark, Transition, history_marks, order_marks
-from .config import Config
 from .errors import error_text
 from .orders import equivalent, mouse_choices, text_order
 from .record import order_text, title_for_turn

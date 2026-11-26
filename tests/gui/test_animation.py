@@ -1,9 +1,9 @@
 from dataclasses import replace
 
 from engine import Action, Command, EventType, Flag, FlagStatus, GameState, new_game, resolve_turn
+from game_app.config import Config
 from game_session import Match, Turn
 from gui.animation import BoardView, build_timeline, history_marks, timeline_for_turn
-from gui.config import Config
 from gui.console import Console
 from gui.controller import Controller
 from gui.record import notation, turn_log
@@ -134,7 +134,7 @@ def test_score_surfaces_use_the_recorded_amount_for_departure_and_delivery():
 def test_animation_modes_and_cancellation_never_change_results(tmp_path):
     final = []
     for index, options in enumerate(((True, True), (True, False), (False, True))):
-        config = Config(tmp_path / f"config-{index}.toml", tmp_path)
+        config = Config(tmp_path / f"config-{index}.toml")
         for name, enabled in zip(("enabled", "stepped"), options, strict=True):
             config.set(f"animation.{name}", str(enabled).lower())
         match = Match()

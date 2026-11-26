@@ -10,9 +10,9 @@ import pytest
 from engine import Action, Command, Flag, FlagStatus, Side, SideTotals, new_game
 from engine import serialization
 from engine.serialization import load_replay, load_state, new_replay, record_turn, replay_to_dict
+from game_app.config import Config
 from game_session import Bot, BotRegistry, Match, SearchParameter
 from gui.animation import BoardView, timeline_for_turn
-from gui.config import Config
 from gui.console import COMMANDS, Console, tokenize
 from gui.controller import Controller
 from gui.record import notation
@@ -28,7 +28,7 @@ def wait_for(predicate, controller, seconds=2):
 
 @pytest.fixture
 def game(tmp_path):
-    config = Config(tmp_path / "config.toml", tmp_path / "Saves")
+    config = Config(tmp_path / "config.toml")
     config.set("animation.enabled", "false")
     app = Controller(Match(), config)
     choices: list[Path | None] = []
@@ -250,7 +250,7 @@ def test_config_validation_atomic_and_recovery(game):
     assert config.get("animation.speed") == 2
     console.submit("config set console.history_limit 0")
     assert config.get("console.history_limit") == 1000
-    saved = Config(config.file, config.directory("save"))
+    saved = Config(config.file)
     saved.initialize()
     assert saved.get("animation.speed") == 2
     config.file.write_text("[animation]\nspeed = -5\n", encoding="utf-8")

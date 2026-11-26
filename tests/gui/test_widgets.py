@@ -8,14 +8,14 @@ pytest.importorskip("PySide6")
 if sys.platform.startswith("linux") and not (os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY")):
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QPoint, QPointF, Qt
+from PySide6.QtCore import QPoint, QPointF, Qt, QTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from engine import Action, Flag, FlagStatus, PieceType, Side, SideTotals, new_game
+from game_app.config import Config
 from game_session import Match, MatchError
 from gui.animation import BoardView
-from gui.config import Config
 from gui.controller import Controller
 from gui.style import OFFBOARD_CELL, PROMOTION_CELL
 from gui.window import Window
@@ -31,7 +31,7 @@ def qt():
 
 @pytest.fixture
 def window(qt, tmp_path):
-    config = Config(tmp_path / "config.toml", tmp_path / "saves")
+    config = Config(tmp_path / "config.toml")
     config.set("animation.enabled", "false")
     main = Window(Controller(Match(), config))
     main.show()
@@ -59,6 +59,35 @@ def drag(widget, start, end):
     QTest.mouseMove(widget, start + QPoint(15, 12))
     QTest.mouseMove(widget, end)
     QTest.mouseRelease(widget, LEFT, pos=end)
+
+
+def test_first_window_uses_initialized_configuration(qt, tmp_path, monkeypatch):
+    from gui import __main__ as entry
+
+    data = tmp_path / "Game Data"
+    data.mkdir()
+    source = data / "config.toml"
+    source.write_text('config_version = 1\n[board]\norientation = "black"\n', encoding="utf-8")
+    observed = {}
+
+    def create_window(controller):
+        assert controller.config.get("board.orientation") == "black"
+        assert all((data / name).is_dir() for name in ("bot", "saves", "logs"))
+        window = Window(controller)
+
+        def inspect_first_window():
+            observed["orientation"] = window.board.geometry_for_board().coordinate(0, 0)
+            observed["assets"] = len(window.art.renderers)
+            window.close()
+
+        QTimer.singleShot(0, inspect_first_window)
+        return window
+
+    monkeypatch.setattr(entry, "QApplication", lambda argv: qt)
+    monkeypatch.setattr(entry, "Window", create_window)
+    monkeypatch.chdir(tmp_path)
+    assert entry.main(argv=["--data-dir", str(data)]) == 0
+    assert observed == {"orientation": "h1", "assets": 13}
 
 
 def test_click_drag_toggle_privacy_and_record_navigation(window, monkeypatch):
