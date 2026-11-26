@@ -56,9 +56,9 @@ save game
 
 ## 配置、存档与故障排查
 
-Windows 的默认数据目录为 `%LOCALAPPDATA%\Regal Banners`，macOS 为 `~/Library/Application Support/Regal Banners`，Linux 为 `$XDG_DATA_HOME/Regal Banners`，未设置绝对 `XDG_DATA_HOME` 时使用 `~/.local/share/Regal Banners`。数据目录包含 `config.toml`、`saves/`、`bot/` 和 `logs/`。`bot/` 和 `logs/` 为后续插件加载及日志功能预留。
+Windows 的默认数据目录位于系统的 Local AppData 目录下，与旧版 Qt 入口一致。系统查询失败时使用绝对的 `LOCALAPPDATA` 或用户目录下的 `AppData\Local`，再附加 `Regal Banners`。macOS 为 `~/Library/Application Support/Regal Banners`，Linux 为 `$XDG_DATA_HOME/Regal Banners`，未设置绝对 `XDG_DATA_HOME` 时使用 `~/.local/share/Regal Banners`。数据目录包含 `config.toml`、`saves/`、`bot/` 和 `logs/`。`bot/` 和 `logs/` 为后续插件加载及日志功能预留。
 
-默认存取档路径为 `saves`，默认 Bot 路径为 `bot`。相对路径从 `config.toml` 所在目录解析，绝对路径继续指向原位置。输入 `config get save.directory` 或 `config get load.directory` 可查看配置值。复制旧配置到选定的数据目录后，程序会验证没有 `config_version` 的旧文件，将原件备份为 `config.toml.bak`（已有同名备份时使用 `.bak.1` 等），再写入 `config_version = 1`。
+默认存取档路径为 `saves`，默认 Bot 路径为 `bot`。相对路径从 `config.toml` 所在目录解析，绝对路径继续指向原位置。输入 `config get save.directory` 或 `config get load.directory` 可查看配置值。程序会验证没有 `config_version` 的旧文件并备份原件，再写入 `config_version = 1`。Windows 旧配置中能按配置文件位置确定目标的盘符相对路径，会保存为指向同一目标的绝对路径。备份使用 `config.toml.bak` 或 `.bak.N`，重试迁移时复用内容相同的已有备份。
 
 | 操作 | 示例 |
 | --- | --- |
@@ -71,7 +71,7 @@ Windows 的默认数据目录为 `%LOCALAPPDATA%\Regal Banners`，macOS 为 `~/L
 
 存档只记录规则状态、已结算历史和公开事件。读取失败时当前对局保持原样。配置可用文本编辑器修改，执行 `config reload` 后生效，校验失败时继续使用原有效配置。
 
-外部修改后请先执行 `config reload`，再使用 `config set` 或 `config reset`。启动发现配置损坏或版本不兼容时，控制台会指出文件和原因，并使用默认设置。修正原文件后可重载。运行中误删配置时，`config reload` 可恢复最近一次有效的配置文件。
+外部修改后请先执行 `config reload`，再使用 `config set` 或 `config reset`。若冲突信息给出了额外保留文件的路径，请核对该文件与当前配置，再决定采用哪个版本。已有版本的配置可以通过符号链接读取，设置、重置和自动迁移需要普通配置文件。启动发现配置损坏或版本不兼容时，控制台会指出文件和原因，并使用默认设置。修正原文件后可重载。运行中误删配置时，`config reload` 可恢复最近一次有效的配置文件。
 
 - 桌面入口找不到 Qt 时，确认启动和安装用了同一虚拟环境，再执行该环境的 `python -m pip install ".[gui]"`。用 `python -m gui` 可查看启动错误。
 - 棋盘无法下令时，确认当前为真人下令阶段。观察结束用 `view live` 恢复权限，动画期间可继续查询或浏览谱面。

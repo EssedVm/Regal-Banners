@@ -275,7 +275,7 @@ def test_configuration_write_failure_preserves_memory_and_disk(game, monkeypatch
     def fail_replace(self, target):
         raise PermissionError(13, "localized system message", str(target))
 
-    monkeypatch.setattr(Path, "replace", fail_replace)
+    monkeypatch.setattr("game_app.config.replace_retaining", fail_replace)
     console.submit("config set animation.speed 3")
     assert console.lines()[-1].text.startswith("Error: Access denied")
     assert config.get("animation.speed") == 1 and config.file.read_bytes() == snapshot

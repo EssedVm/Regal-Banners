@@ -12,6 +12,7 @@ from game_app.paths import APP_NAME, AppPaths
 
 def test_default_and_explicit_python_roots_are_independent_of_cwd(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr("game_app.paths._windows_local_appdata", lambda: None)
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
     target = tmp_path / "custom data"
     assert AppPaths.select().root == tmp_path / "local" / APP_NAME
@@ -63,3 +64,31 @@ def test_failed_initialization_reports_file_and_keeps_it(tmp_path, capsys):
     error = capsys.readouterr().err
     assert str(paths.config_file) in error and "Unsupported config_version 42" in error
     assert paths.config_file.read_bytes() == invalid
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows Known Folder semantics")
+def test_windows_default_matches_qt_even_when_environment_is_overridden(tmp_path):
+    pytest.importorskip("PySide6.QtCore")
+    script = """
+from pathlib import Path
+from PySide6.QtCore import QCoreApplication, QStandardPaths
+from game_app.paths import APP_NAME, AppPaths
+
+app = QCoreApplication([])
+app.setApplicationName(APP_NAME)
+expected = Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation)).resolve()
+assert AppPaths.select().root == expected, (AppPaths.select().root, expected)
+"""
+    result = subprocess.run([sys.executable, "-B", "-c", script], capture_output=True,
+                            env=os.environ | {"LOCALAPPDATA": str(tmp_path / "launcher override")})
+    assert result.returncode == 0, result.stderr.decode(errors="replace")
+
+
+def test_initializer_reports_success_with_non_unicode_output(tmp_path):
+    target = tmp_path / "中文 目录"
+    args = [sys.executable, "-B", "-m", "game_app.bootstrap", "--data-dir", str(target)]
+    result = subprocess.run(args, env=os.environ | {"PYTHONIOENCODING": "cp1252"}, capture_output=True)
+    assert (target / "config.toml").is_file()
+    assert result.returncode == 0, result.stderr.decode("cp1252")
+    assert b"Application data ready" in result.stdout and b"Configuration:" in result.stdout
+    assert str(target).encode("cp1252", "backslashreplace") in result.stdout

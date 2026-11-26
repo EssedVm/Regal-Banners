@@ -1,8 +1,11 @@
+import json
+import sys
 import tomllib
 from pathlib import Path
 
 import pytest
 
+from game_app import config as config_module
 from game_app.config import CONFIG_VERSION, Config, ConfigError, default_config_toml
 
 
@@ -129,7 +132,7 @@ def test_failed_console_write_preserves_disk_and_runtime(tmp_path, monkeypatch):
     def fail_replace(path, destination):
         raise PermissionError("replace denied")
 
-    monkeypatch.setattr(Path, "replace", fail_replace)
+    monkeypatch.setattr("game_app.config.replace_retaining", fail_replace)
     with pytest.raises(PermissionError, match="replace denied"):
         config.set("animation.speed", "2")
 
@@ -186,7 +189,7 @@ def test_failed_migration_preserves_original_file_and_runtime(tmp_path, monkeypa
         def fail_replace(path, destination):
             raise PermissionError("replace denied")
 
-        monkeypatch.setattr(Path, "replace", fail_replace)
+        monkeypatch.setattr("game_app.config.replace_retaining", fail_replace)
 
     with pytest.raises(PermissionError, match=failure):
         config.reload()
@@ -195,3 +198,132 @@ def test_failed_migration_preserves_original_file_and_runtime(tmp_path, monkeypa
         assert backup.read_bytes() == legacy
     else:
         assert not backup.exists()
+
+
+@pytest.mark.parametrize("operation", ["initialize", "set", "reset", "migrate"])
+def test_external_edit_after_last_check_is_preserved(tmp_path, monkeypatch, operation):
+    config = Config(tmp_path / "config.toml")
+    edit = b'config_version = 1\n[board]\norientation = "black" # external edit\n'
+    if operation in ("set", "reset"):
+        config.set("animation.speed", "2")
+    elif operation == "migrate":
+        config.file.write_bytes(b'[board]\ncoordinates = false\n')
+    previous = config.get("animation.speed")
+    checks = 0
+    check = config._check_disk
+
+    def edit_after_check(expected):
+        nonlocal checks
+        check(expected)
+        checks += 1
+        if checks == (2 if operation == "migrate" else 1):
+            config.file.write_bytes(edit)
+
+    monkeypatch.setattr(config, "_check_disk", edit_after_check)
+    with pytest.raises(ConfigError, match="changed on disk"):
+        if operation == "set":
+            config.set("animation.speed", "3")
+        elif operation == "reset":
+            config.reset("animation.speed")
+        else:
+            config.reload()
+    assert config.file.read_bytes() == edit
+    assert config.get("animation.speed") == previous
+    assert config.get("board.orientation") == "white"
+    assert set(tmp_path.iterdir()) == ({config.file, tmp_path / "config.toml.bak"}
+                                      if operation == "migrate" else {config.file})
+    config.reload()
+    assert config.get("board.orientation") == "black"
+
+
+def test_conflict_recovery_keeps_a_second_concurrent_edit(tmp_path, monkeypatch):
+    config = Config(tmp_path / "config.toml")
+    config.initialize()
+    first = b'config_version = 1\n[board]\norientation = "black"\n'
+    second = b'config_version = 1\n[board]\ncoordinates = false\n'
+    replace = config_module.replace_retaining
+    edits = iter((first, second))
+
+    def edit_during_replace(source, destination):
+        destination.write_bytes(next(edits))
+        return replace(source, destination)
+
+    monkeypatch.setattr(config_module, "replace_retaining", edit_during_replace)
+    with pytest.raises(ConfigError, match="changed on disk") as caught:
+        config.set("animation.speed", "2")
+
+    assert config.file.read_bytes() == first
+    recovery, = set(tmp_path.iterdir()) - {config.file}
+    assert recovery.read_bytes() == second
+    assert str(recovery) in str(caught.value)
+    assert config.get("animation.speed") == 1 and config.get("board.orientation") == "white"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows path semantics")
+def test_migration_resolves_legacy_root_and_same_drive_paths(tmp_path):
+    config = Config(tmp_path / "config.toml")
+    root_relative = r"\Saved Games"
+    drive_relative = f"{tmp_path.drive}Archive"
+    legacy = ("[save]\ndirectory = " + json.dumps(root_relative)
+              + "\n[load]\ndirectory = " + json.dumps(drive_relative) + "\n").encode()
+    config.file.write_bytes(legacy)
+
+    config.reload()
+
+    assert config.directory("save") == Path(tmp_path.anchor) / "Saved Games"
+    assert config.directory("load") == tmp_path / "Archive"
+    assert (tmp_path / "config.toml.bak").read_bytes() == legacy
+    reloaded = Config(config.file)
+    reloaded.reload()
+    assert reloaded.directory("save") == config.directory("save")
+    assert reloaded.directory("load") == config.directory("load")
+
+
+def test_retrying_failed_migration_reuses_identical_backup(tmp_path, monkeypatch):
+    config = Config(tmp_path / "config.toml")
+    legacy = b'[board]\norientation = "black"\n'
+    config.file.write_bytes(legacy)
+    other = tmp_path / "config.toml.bak"
+    other.write_bytes(b"an older backup")
+
+    def deny_replacement(*args, **kwargs):
+        raise PermissionError("replace denied")
+
+    monkeypatch.setattr("game_app.config.replace_retaining", deny_replacement)
+    for _ in range(2):
+        with pytest.raises(PermissionError, match="replace denied"):
+            config.reload()
+        assert config.file.read_bytes() == legacy
+        assert config.get("board.orientation") == "white"
+    assert other.read_bytes() == b"an older backup"
+    assert (tmp_path / "config.toml.bak.1").read_bytes() == legacy
+    assert len(list(tmp_path.glob("*.bak*"))) == 2
+
+
+@pytest.mark.parametrize("actual_link", [False, True], ids=["link-detection", "native-link"])
+def test_linked_config_is_readable_but_updates_require_regular_file(tmp_path, monkeypatch, actual_link):
+    config = Config(tmp_path / "config.toml")
+    target = tmp_path / "shared.toml"
+    if actual_link:
+        try:
+            config.file.symlink_to(target)
+        except (OSError, NotImplementedError) as error:
+            pytest.skip(f"Cannot create file symlinks: {error}")
+        source = target
+    else:
+        is_symlink = Path.is_symlink
+        monkeypatch.setattr(Path, "is_symlink", lambda path: path == config.file or is_symlink(path))
+        source = config.file
+    current = b'config_version = 1\n[board]\norientation = "black"\n'
+    source.write_bytes(current)
+    config.reload()
+    assert config.get("board.orientation") == "black"
+    with pytest.raises(ConfigError, match="symbolic link"):
+        config.set("board.orientation", "white")
+    assert source.read_bytes() == current
+    legacy = current.split(b"\n", 1)[1]
+    source.write_bytes(legacy)
+    with pytest.raises(ConfigError, match="symbolic link"):
+        config.reload()
+    assert source.read_bytes() == legacy
+    assert config.file.is_symlink() and not list(tmp_path.glob("*.bak*"))

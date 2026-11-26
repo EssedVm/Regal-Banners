@@ -1,6 +1,8 @@
 """Validate and edit the user TOML document without discarding manual formatting."""
 
 import math
+import os
+from collections.abc import MutableMapping
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -10,6 +12,7 @@ import tomlkit
 from tomlkit.exceptions import TOMLKitError
 from tomlkit.toml_document import TOMLDocument
 
+from ._config_files import configuration_lock, publish_new, replace_retaining
 from .paths import APP_NAME, BOT_DIRECTORY, SAVES_DIRECTORY
 
 CONFIG_VERSION = 1
@@ -149,23 +152,42 @@ class Config:
         self.reload()
 
     def reload(self) -> None:
-        raw = self._read()
-        if raw is None:
-            data = self._loaded if self._loaded is not None else default_config_toml().encode("utf-8")
-            self._replace(data, expected=None)
-            self._loaded = data
-            return
-        document = self._document(raw)
-        values, legacy = self._validate(document)
-        if legacy:
-            document.add("config_version", CONFIG_VERSION)
-            migrated = self._render(document, original=raw)
-            values, _ = self._validate(self._document(migrated))
-            self._check_disk(raw)
-            self._backup(raw)
-            self._replace(migrated, expected=raw)
-            raw = migrated
-        self._values, self._loaded = values, raw
+        with configuration_lock(self.file.parent):
+            raw = self._read()
+            if raw is None:
+                data = self._loaded if self._loaded is not None else default_config_toml().encode("utf-8")
+                self._replace(data, expected=None)
+                self._loaded = data
+                return
+            document = self._document(raw)
+            if "config_version" not in document and os.name == "nt":
+                self._migrate_windows_paths(document)
+            values, legacy = self._validate(document)
+            if legacy:
+                self._require_unlinked()
+                document.add("config_version", CONFIG_VERSION)
+                migrated = self._render(document, original=raw)
+                values, _ = self._validate(self._document(migrated))
+                self._check_disk(raw)
+                self._backup(raw)
+                self._replace(migrated, expected=raw)
+                raw = migrated
+            self._values, self._loaded = values, raw
+
+    def _migrate_windows_paths(self, document: TOMLDocument) -> None:
+        for key, setting in self.schema.items():
+            if setting.kind != "path":
+                continue
+            section, name = key.split(".")
+            entries = document.get(section)
+            value = entries.get(name) if isinstance(entries, MutableMapping) else None
+            if not isinstance(value, str):
+                continue
+            path = Path(value)
+            if path.anchor and not path.is_absolute():
+                absolute = self.file.parent / path
+                if absolute.is_absolute():
+                    entries[name] = str(absolute)
 
     def set(self, key: str, value: str) -> None:
         new_value = self._setting(key).parse(key, value, text=True)
@@ -175,20 +197,22 @@ class Config:
         self._update(self.defaults() if key == "all" else {key: self._setting(key).default})
 
     def _update(self, changes: dict[str, ConfigValue]) -> None:
-        current = self._read()
-        if current is not None and current != self._loaded:
-            self._conflict()
-        original = self._loaded if self._loaded is not None else default_config_toml().encode("utf-8")
-        document = self._document(original)
-        for key, value in changes.items():
-            section, name = key.split(".")
-            if section not in document:
-                document.add(section, tomlkit.table())
-            document[section][name] = value
-        data = self._render(document, original=original)
-        values, _ = self._validate(self._document(data))
-        self._replace(data, expected=current)
-        self._values, self._loaded = values, data
+        with configuration_lock(self.file.parent):
+            self._require_unlinked()
+            current = self._read()
+            if current is not None and current != self._loaded:
+                self._conflict()
+            original = self._loaded if self._loaded is not None else default_config_toml().encode("utf-8")
+            document = self._document(original)
+            for key, value in changes.items():
+                section, name = key.split(".")
+                if section not in document:
+                    document.add(section, tomlkit.table())
+                document[section][name] = value
+            data = self._render(document, original=original)
+            values, _ = self._validate(self._document(data))
+            self._replace(data, expected=current)
+            self._values, self._loaded = values, data
 
     @staticmethod
     def _render(document: TOMLDocument, *, original: bytes) -> bytes:
@@ -197,25 +221,72 @@ class Config:
             return data.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
         return data
 
-    def _conflict(self) -> None:
-        raise ConfigError(f"{self.file}: Configuration changed on disk. Run config reload first.")
+    def _conflict(self, retained: Path | None = None) -> None:
+        recovery = f' A conflicting file was retained at "{retained}".' if retained is not None else ""
+        raise ConfigError(f"{self.file}: Configuration changed on disk. Run config reload first.{recovery}")
+
+    def _require_unlinked(self) -> None:
+        if self.file.is_symlink():
+            raise ConfigError(f"{self.file}: Cannot write or migrate a configuration symbolic link. "
+                              "Edit its target directly or use a regular configuration file.")
 
     def _check_disk(self, expected: bytes | None) -> None:
         if self._read() != expected:
             self._conflict()
 
     def _replace(self, data: bytes, *, expected: bytes | None) -> None:
-        self.file.parent.mkdir(parents=True, exist_ok=True)
+        self._require_unlinked()
         temporary = None
         try:
-            with NamedTemporaryFile(mode="wb", dir=self.file.parent, delete=False) as stream:
+            with NamedTemporaryFile(mode="wb", dir=self.file.parent, prefix=f".{self.file.name}-", delete=False) as stream:
                 temporary = Path(stream.name)
                 stream.write(data)
             self._check_disk(expected)
-            temporary.replace(self.file)
+            self._require_unlinked()
+            if expected is None:
+                try:
+                    publish_new(temporary, self.file)
+                except FileExistsError:
+                    self._conflict()
+                return
+            try:
+                previous = replace_retaining(temporary, self.file)
+            except FileNotFoundError:
+                self._conflict()
+            temporary = None
+            try:
+                unchanged = not previous.is_symlink() and previous.is_file() and previous.read_bytes() == expected
+            except OSError as error:
+                raise ConfigError(f'{self.file}: Could not check the replaced configuration. '
+                                  f'Configuration retained at "{previous}". {error}') from error
+            if unchanged:
+                try:
+                    previous.unlink()
+                except OSError:
+                    # Cleanup failure leaves a recovery copy after a successful update.
+                    pass
+                return
+            self._restore_conflict(previous, data)
         finally:
             if temporary is not None:
                 temporary.unlink(missing_ok=True)
+
+    def _restore_conflict(self, previous: Path, written: bytes) -> None:
+        try:
+            if self.file.is_symlink() or self._read() != written:
+                self._conflict(previous)
+            displaced = replace_retaining(previous, self.file)
+        except OSError as error:
+            raise ConfigError(f'{self.file}: Could not restore the concurrent edit. '
+                              f'Configuration retained at "{previous}". {error}') from error
+        try:
+            if not displaced.is_symlink() and displaced.is_file() and displaced.read_bytes() == written:
+                displaced.unlink()
+                self._conflict()
+        except OSError:
+            # Retain the additional file when it could not be checked or removed.
+            pass
+        self._conflict(displaced)
 
     def _backup(self, original: bytes) -> None:
         index = 0
@@ -225,6 +296,13 @@ class Config:
             try:
                 stream = backup.open("xb")
             except FileExistsError:
+                if not backup.is_symlink() and backup.is_file():
+                    try:
+                        with backup.open("rb") as existing:
+                            if existing.read(len(original) + 1) == original:
+                                return
+                    except OSError:
+                        pass
                 index += 1
                 continue
             try:

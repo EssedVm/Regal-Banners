@@ -7,7 +7,7 @@ import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TextIO
 
 from .paths import AppPaths
 
@@ -46,6 +46,13 @@ def data_directory_parser(description: str) -> argparse.ArgumentParser:
     return parser
 
 
+def _report(message: str, stream: TextIO) -> None:
+    try:
+        print(message, file=stream)
+    except UnicodeEncodeError as error:
+        print(message.encode(error.encoding, "backslashreplace").decode(error.encoding), file=stream)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = data_directory_parser("Initialize Regal Banners user data.")
     args = parser.parse_args(argv)
@@ -62,10 +69,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
     if startup.issues:
         for issue in startup.issues:
-            print(f"Error: {issue}", file=sys.stderr)
+            _report(f"Error: {issue}", sys.stderr)
         return 1
-    print(f'Application data ready in "{paths.root}".')
-    print(f'Configuration: "{paths.config_file}".')
+    _report(f'Application data ready in "{paths.root}".', sys.stdout)
+    _report(f'Configuration: "{paths.config_file}".', sys.stdout)
     return 0
 
 
