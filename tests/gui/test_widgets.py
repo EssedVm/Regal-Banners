@@ -14,6 +14,7 @@ from PySide6.QtWidgets import QApplication
 
 from engine import Action, Flag, FlagStatus, PieceType, Side, new_game
 from game_session import Match
+from gui.animation import BoardView
 from gui.config import Config
 from gui.controller import Controller
 from gui.style import OFFBOARD_CELL, PROMOTION_CELL
@@ -60,19 +61,31 @@ def drag(widget, start, end):
     QTest.mouseRelease(widget, LEFT, pos=end)
 
 
-def test_click_drag_toggle_privacy_and_record_navigation(window):
+def test_click_drag_toggle_privacy_and_record_navigation(window, monkeypatch):
     match = window.app.match
+    validated = []
+    set_draft = match.set_draft
+
+    def track_validation(orders):
+        validated.append(orders)
+        set_draft(orders)
+
+    monkeypatch.setattr(match, "set_draft", track_validation)
     assert len(window.art.renderers) == 13
     click(window, "e2")
     assert window.gestures.selected == match.live.board["e2"].piece_id
     click(window, "e4")
     click_order, = match.draft()
+    assert validated[-1] == (click_order,)
     command(window, "order remove e2")
     drag(window.board, center(window, "e2"), center(window, "e4"))
     assert match.draft() == (click_order,)
     drag(window.board, center(window, "e2"), center(window, "e4"))
     assert not match.draft()
     command(window, "order e2 e4")
+    assert validated[-1] == (click_order,)
+    command(window, "order e2 e4")
+    assert match.draft() == (click_order,)
     command(window, "order e2 e6")
     command(window, "commit")
     assert match.editor is Side.BLACK and "e2 e6" not in window.output.toPlainText()
@@ -118,6 +131,13 @@ def test_promotion_cancel_and_deployment_use_shared_gestures(window, qt):
     click(window, "a7")
     QTest.mouseClick(window.promotion, LEFT, pos=n)
     assert not window.app.match.draft()
+    command(window, "order a6 a7")
+    assert window.app.match.draft()[0].promotion is None
+    click(window, "a6")
+    click(window, "a7")
+    panel = window.promotion.panel()
+    QTest.mouseClick(window.promotion, LEFT, pos=QPoint(int(panel.left()) + 10, int(panel.center().y())))
+    assert not window.app.match.draft()
     offboard = window.offboards[Side.WHITE]
     off_center = QPoint(OFFBOARD_CELL // 2, offboard.height() - OFFBOARD_CELL // 2)
     assert offboard.piece_at(QPointF(off_center)) == knight.piece_id
@@ -150,6 +170,45 @@ def test_pickup_by_click_and_drag_and_esc_confirmation(window):
     command(window, "new")
     QTest.keyClick(window.input, Qt.Key.Key_Escape)
     assert window.app.confirmation is None and window.app.match.draft() == (pickup,)
+
+
+def test_control_console_can_try_pickup_without_a_mouse_candidate(window):
+    window.app.match.new(replace(new_game(), turn=2))
+    window.refresh()
+    click(window, "e2")
+    click(window, "e2")
+    assert not window.app.match.draft()
+    command(window, "order e2")
+    pickup, = window.app.match.draft()
+    assert pickup.action is Action.PICK_FLAG
+    command(window, "commit")
+    command(window, "commit")
+    assert not window.app.match.turns[0].result.command_results[0].success
+
+
+def test_window_forward_and_reverse_playback_display_views(window, qt, monkeypatch):
+    clock = 0.0
+    monkeypatch.setattr("gui.window.monotonic", lambda: clock)
+    window.app.config.set("animation.enabled", "true")
+    command(window, "order e2 e4")
+    command(window, "commit")
+    command(window, "commit")
+    turn, = window.app.match.turns
+    assert window.app.match.live is turn.after
+    assert window.board.frame.shown == BoardView.from_state(turn.before)
+    clock += .4
+    window.refresh()
+    qt.processEvents()
+    assert not window.board.grab().isNull()
+    clock += 1
+    window.refresh()
+    assert window.board.frame is None
+    command(window, "view first")
+    assert window.board.frame.shown == BoardView.from_state(turn.after)
+    clock += 1
+    window.refresh()
+    assert window.board.frame is None
+    assert window.app.match.live is turn.after and window.app.match.shown is turn.before
 
 
 def test_full_local_game_scores_finishes_and_undoes(window):

@@ -1,3 +1,4 @@
+import json
 from dataclasses import replace
 from pathlib import Path
 from queue import Queue
@@ -7,11 +8,13 @@ from time import monotonic, sleep
 import pytest
 
 from engine import Action, Command, Flag, FlagStatus, Side, new_game
-from engine.serialization import load_replay, load_state
+from engine.serialization import load_replay, load_state, new_replay, record_turn, replay_to_dict
 from game_session import Bot, BotRegistry, Match, SearchParameter
+from gui.animation import BoardView, timeline_for_turn
 from gui.config import Config
 from gui.console import COMMANDS, Console, tokenize
 from gui.controller import Controller
+from gui.record import notation
 
 
 def wait_for(predicate, controller, seconds=2):
@@ -162,19 +165,24 @@ def test_save_position_and_game_restore_distinct_positions(game, tmp_path):
     choices.append(browse)
     console.submit("save game browse")
     assert load_replay(browse) == replay
+    console.submit("view live")
+    console.submit("order a2")
+    pending = app.match.draft()
+    assert len(pending) == 1
     bad = tmp_path / "broken.json"
     bad.write_text("garbage", encoding="utf-8")
     choices.append(bad)
     console.submit("load browse")
     wait_for(lambda: app.loading is None, app)
     assert app.confirmation is None and app.match.replay is replay and "Could not load" in text(console)
+    assert app.match.draft() == pending and len(app.match.turns) == 1
     choices.extend((None, position))
     console.submit("load")
     assert app.loading is None and app.match.replay is replay
     console.submit("load")
     wait_for(lambda: app.confirmation is not None, app)
     console.submit("no")
-    assert app.match.replay is replay
+    assert app.match.replay is replay and app.match.draft() == pending and len(app.match.turns) == 1
     choices.append(position)
     console.submit("load")
     wait_for(lambda: app.confirmation is not None, app)
@@ -185,6 +193,41 @@ def test_save_position_and_game_restore_distinct_positions(game, tmp_path):
     wait_for(lambda: app.confirmation is not None, app)
     console.submit("yes")
     assert app.match.replay == replay and len(app.match.turns) == 1
+    assert app.match.shown is app.match.live and app.match.turns[0].after == app.match.live
+    assert app.match.cursor is None and not app.match.draft()
+
+
+def test_legacy_score_replay_loads_for_log_history_and_animation(game, tmp_path):
+    app, console, choices = game
+    opening = new_game()
+    pawn = opening.board["c2"]
+    start = replace(opening, turn=17, pieces=dict(opening.pieces) | {
+        pawn.piece_id: replace(pawn, position="c3", has_moved_since_deploy=True),
+    }, flags={1: Flag(1, "c4", FlagStatus.CARRIED, carrier_id=pawn.piece_id)}, next_flag_id=2)
+    replay, result = record_turn(new_replay(start), (Command(pawn.piece_id, Action.MOVE, "c2"),), ())
+    data = replay_to_dict(replay)
+    for record in (data, data["initial_state"], data["final_state"]):
+        record.update(version=1, rules_version="1.1")
+        record.pop("flag_clock_offset", None)
+        record.pop("inherited_king_points", None)
+    for event in data["turns"][0]["events"]:
+        event.pop("impact_square")
+        event.pop("target_occupant_id")
+    path = tmp_path / "Legacy game.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+    choices.append(path)
+    console.submit("load browse")
+    wait_for(lambda: app.confirmation is not None, app)
+    console.submit("yes")
+    console.submit("inspect 17")
+    turn, = app.match.turns
+    assert app.match.replay == replay and turn.result == result
+    assert "+1 point" in text(console)
+    assert any("delivered flag (+1)" in line.text for line in notation(turn))
+    axis = timeline_for_turn(turn)
+    assert axis.sample(0, reverse=True).shown == BoardView.from_state(app.match.live)
+    assert axis.sample(axis.duration, reverse=True).shown == BoardView.from_state(start)
 
 
 def test_config_validation_atomic_and_recovery(game):

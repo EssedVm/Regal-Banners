@@ -6,10 +6,10 @@ from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QMouseEvent, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QApplication, QToolTip, QWidget
 
-from engine import Action, FlagStatus, GameState, Side
+from engine import Action, Piece, Side
 
 from . import style as s
-from .animation import Frame, Mark
+from .animation import BoardView, Frame, Mark, PieceView
 from .controller import Controller
 from .record import piece_text
 
@@ -210,9 +210,10 @@ class Board(PieceSurface):
             self._coordinates(painter, geometry)
 
         if self.frame is None:
-            self._scene(painter, geometry, shown)
+            view = BoardView.from_state(shown)
+            self._scene(painter, geometry, view)
             for mark in self.marks:
-                self._mark(painter, geometry, mark, shown)
+                self._mark(painter, geometry, mark, view)
         else:
             self._frame(painter, geometry, self.frame)
 
@@ -242,7 +243,7 @@ class Board(PieceSurface):
         self.art.flag(painter, centered(point, cell * (0.49 if occupied else 0.76)))
         painter.setOpacity(1)
 
-    def _piece(self, painter: QPainter, geometry: BoardGeometry, point: QPointF, piece,
+    def _piece(self, painter: QPainter, geometry: BoardGeometry, point: QPointF, piece: PieceView,
                carrying: bool | float, opacity: float = 1) -> None:
         cell = geometry.cell
         painter.setOpacity(opacity)
@@ -258,14 +259,12 @@ class Board(PieceSurface):
             self.art.flag(painter, centered(point + QPointF(cell * .31, -cell * .30), cell * .35))
         painter.setOpacity(1)
 
-    def _scene(self, painter: QPainter, geometry: BoardGeometry, state: GameState, opacity: float = 1) -> None:
-        board = state.board
-        for flag in state.flags.values():
-            if flag.status is FlagStatus.GROUND:
-                self._ground(painter, geometry, flag.position, flag.position in board, opacity)
-        carriers = {flag.carrier_id for flag in state.flags.values()}
+    def _scene(self, painter: QPainter, geometry: BoardGeometry, view: BoardView, opacity: float = 1) -> None:
+        board = view.board
+        for square in sorted(view.ground_flags):
+            self._ground(painter, geometry, square, square in board, opacity)
         for piece in board.values():
-            self._piece(painter, geometry, geometry.center(piece.position), piece, piece.piece_id in carriers, opacity)
+            self._piece(painter, geometry, geometry.center(piece.position), piece, piece.piece_id in view.carriers, opacity)
 
     def _frame(self, painter: QPainter, geometry: BoardGeometry, frame: Frame) -> None:
         segment, progress = frame.segment, frame.progress
@@ -273,15 +272,13 @@ class Board(PieceSurface):
         if segment.dissolve:
             self._scene(painter, geometry, before if progress < 0.5 else after, abs(1 - 2 * progress))
             return
-        grounds = [{flag.position for flag in state.flags.values() if flag.status is FlagStatus.GROUND}
-                   for state in (before, after)]
-        for square in sorted(grounds[0] | grounds[1]):
-            visibility = (1 - progress) * (square in grounds[0]) + progress * (square in grounds[1])
-            self._ground(painter, geometry, square, square in frame.shown.board, visibility)
-        carriers = [{flag.carrier_id for flag in state.flags.values()} for state in (before, after)]
+        occupied = frame.shown.board
+        for square in sorted(before.ground_flags | after.ground_flags):
+            visibility = (1 - progress) * (square in before.ground_flags) + progress * (square in after.ground_flags)
+            self._ground(painter, geometry, square, square in occupied, visibility)
         for piece_id, old in before.pieces.items():
             new = after.pieces[piece_id]
-            carried = (1 - progress) * (piece_id in carriers[0]) + progress * (piece_id in carriers[1])
+            carried = (1 - progress) * (piece_id in before.carriers) + progress * (piece_id in after.carriers)
             if old.on_board and new.on_board:
                 point = geometry.center(old.position) * (1 - progress) + geometry.center(new.position) * progress
                 if old.current_type != new.current_type:
@@ -307,7 +304,7 @@ class Board(PieceSurface):
             painter.drawLine(start, start + (end - start) * progress if segment.extending else end)
             painter.setOpacity(1)
 
-    def _mark(self, painter: QPainter, geometry: BoardGeometry, mark: Mark, state: GameState, opacity: float = 1) -> None:
+    def _mark(self, painter: QPainter, geometry: BoardGeometry, mark: Mark, view: BoardView, opacity: float = 1) -> None:
         if opacity <= 0:
             return
         painter.setOpacity(opacity)
@@ -318,7 +315,7 @@ class Board(PieceSurface):
         painter.setPen(QPen(color, cell * .067, pen_style, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
         painter.setBrush(Qt.BrushStyle.NoBrush)
         if mark.action is Action.DEPLOY:
-            piece = state.pieces[mark.piece_id]
+            piece = view.pieces[mark.piece_id]
             painter.setOpacity(opacity * 0.5)
             self.art.piece(painter, centered(target, cell * 0.85), piece.owner, piece.base_type)
             if mark.failed:
@@ -352,27 +349,27 @@ class Offboard(PieceSurface):
         self.side = side
         self.setMinimumWidth(s.OFFBOARD_CELL)
 
-    def _entries(self):
+    def _entries(self) -> list[tuple[Piece | PieceView, int, float]]:
         if self.frame is None:
             state = self.app.match.shown
-            return [(piece, state, 1.0) for piece in state.pieces.values()
+            return [(piece, state.next_turn, 1.0) for piece in state.pieces.values()
                     if piece.owner is self.side and not piece.on_board]
         frame = self.frame
         before, after, p = frame.segment.before, frame.segment.after, frame.progress
         if frame.segment.dissolve:
-            return [(piece, frame.shown, abs(1 - 2 * p)) for piece in frame.shown.pieces.values()
+            return [(piece, frame.shown.next_turn, abs(1 - 2 * p)) for piece in frame.shown.pieces.values()
                     if piece.owner is self.side and not piece.on_board]
         entries = []
         for piece_id, old in before.pieces.items():
             new = after.pieces[piece_id]
             if old.owner is self.side and not (old.on_board and new.on_board):
                 if old.on_board:
-                    entries.append((new, after, p))
+                    entries.append((new, after.next_turn, p))
                 elif new.on_board:
-                    entries.append((old, before, 1 - p))
+                    entries.append((old, before.next_turn, 1 - p))
                 else:
-                    state = frame.shown
-                    entries.append((state.pieces[piece_id], state, 1.0))
+                    view = frame.shown
+                    entries.append((view.pieces[piece_id], view.next_turn, 1.0))
         return entries
 
     def _columns(self) -> int:
@@ -409,9 +406,9 @@ class Offboard(PieceSurface):
         cell, columns = s.OFFBOARD_CELL, self._columns()
         entries = self._entries()
         offset = self._offset(len(entries), columns)
-        for index, (piece, state, opacity) in enumerate(entries):
+        for index, (piece, next_turn, opacity) in enumerate(entries):
             x, y = cell * (index % columns), offset + cell * (index // columns)
-            remaining = max(0, piece.available_turn - state.next_turn)
+            remaining = max(0, piece.available_turn - next_turn)
             rect = QRectF(x + 2, y + 2, cell - 4, cell - 4)
             painter.setOpacity(opacity)
             if self.gestures.selected == piece.piece_id:

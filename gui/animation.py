@@ -1,11 +1,14 @@
 """Pure presentation timeline. Only structured results can change a frame."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from itertools import groupby
+from types import MappingProxyType
 
-from engine import Action, Command, Event, EventType as E, Flag, GameState, Side, SideTotals
-from engine import get_command_placements
-from engine.rules import between
+from engine import (
+    Action, Command, Event, EventType as E, FlagStatus, GameResult, GameState, PieceType, Side,
+    SideTotals, Square, between, get_command_placements,
+)
 from game_session import Turn
 
 REVEAL_MS = 220
@@ -46,9 +49,58 @@ class Ray:
 
 
 @dataclass(frozen=True, slots=True)
+class PieceView:
+    piece_id: int
+    owner: Side
+    base_type: PieceType
+    current_type: PieceType
+    position: Square | None
+    hp: int
+    max_hp: int
+    available_turn: int | None
+
+    @property
+    def on_board(self) -> bool:
+        return self.position is not None
+
+
+@dataclass(frozen=True, slots=True)
+class BoardView:
+    """Drawing data for a moment in the timeline, including partially applied turns."""
+
+    turn: int
+    next_turn: int
+    score: SideTotals
+    death_count: int
+    result: GameResult | None
+    pieces: Mapping[int, PieceView]
+    ground_flags: frozenset[Square]
+    carriers: frozenset[int]
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "pieces", MappingProxyType(dict(self.pieces)))
+
+    @classmethod
+    def from_state(cls, state: GameState) -> "BoardView":
+        pieces = {
+            piece.piece_id: PieceView(piece.piece_id, piece.owner, piece.base_type, piece.current_type,
+                                      piece.position, piece.hp, piece.max_hp, piece.available_turn)
+            for piece in state.pieces.values()
+        }
+        ground = frozenset(flag.position for flag in state.flags.values() if flag.status is FlagStatus.GROUND
+                           and flag.position is not None)
+        carriers = frozenset(flag.carrier_id for flag in state.flags.values() if flag.carrier_id is not None)
+        return cls(state.turn, state.next_turn, state.score, state.death_count, state.result, pieces, ground, carriers)
+
+    @property
+    def board(self) -> dict[Square, PieceView]:
+        return {piece.position: piece for piece in self.pieces.values() if piece.position is not None}
+
+
+@dataclass(frozen=True, slots=True)
 class Segment:
-    before: GameState
-    after: GameState
+    before: BoardView
+    after: BoardView
     duration: int
     marks: tuple[Mark, ...] = ()
     fading: tuple[Mark, ...] = ()
@@ -64,7 +116,7 @@ class Frame:
     progress: float
 
     @property
-    def shown(self) -> GameState:
+    def shown(self) -> BoardView:
         return self.segment.before if self.progress < 0.5 else self.segment.after
 
 
@@ -96,12 +148,14 @@ class Timeline:
         return Frame(self.segments[-1], 1)
 
 
-def _project(state: GameState, events: tuple[Event, ...]) -> GameState:
-    pieces = dict(state.pieces)
-    flags = dict(state.flags)
-    scores = {side: state.score[side] for side in Side}
-    deaths = {side: state.deaths_by_side[side] for side in Side}
-    result = state.result
+def _project(view: BoardView, events: tuple[Event, ...]) -> BoardView:
+    pieces = dict(view.pieces)
+    ground = set(view.ground_flags)
+    carriers = set(view.carriers)
+    scores = {side: view.score[side] for side in Side}
+    deaths = view.death_count
+    result = view.result
+    next_turn = view.next_turn
     for event in events:
         piece = pieces.get(event.piece_id)
         match event.kind:
@@ -112,27 +166,34 @@ def _project(state: GameState, events: tuple[Event, ...]) -> GameState:
             case E.PIECE_REMOVED:
                 pieces[piece.piece_id] = replace(piece, position=None, hp=0, available_turn=event.available_turn,
                                                 current_type=piece.base_type)
-                deaths[piece.owner] += 1
+                deaths += 1
             case E.PIECE_DEPLOYED:
                 pieces[piece.piece_id] = replace(piece, position=event.target, hp=event.hp_after,
-                                                available_turn=None, current_type=event.piece_type)
+                                                max_hp=event.hp_after, available_turn=None,
+                                                current_type=event.piece_type)
             case E.PAWN_PROMOTED:
                 pieces[piece.piece_id] = replace(piece, current_type=event.piece_type, hp=event.hp_after)
-            case E.FLAG_SPAWNED:
-                flags[event.flag_id] = Flag(event.flag_id, event.target, event.flag_status, event.target)
-            case E.FLAG_PICKED | E.FLAG_DROPPED | E.FLAG_SCORED | E.FLAG_RETURNED:
-                flags[event.flag_id] = replace(
-                    flags[event.flag_id], status=event.flag_status,
-                    position=event.target if event.kind in (E.FLAG_DROPPED, E.FLAG_RETURNED) else None,
-                    carrier_id=event.piece_id if event.kind is E.FLAG_PICKED else None,
-                )
+            case E.FLAG_PICKED:
+                assert event.piece_id is not None and event.target is not None
+                ground.discard(event.target)
+                carriers.add(event.piece_id)
+            case E.FLAG_DROPPED:
+                carriers.discard(event.piece_id)
+                if event.target is not None:
+                    ground.add(event.target)
+            case E.FLAG_SCORED:
+                carriers.discard(event.piece_id)
+            case E.FLAG_SPAWNED | E.FLAG_RETURNED:
+                assert event.target is not None
+                ground.add(event.target)
             case E.SCORE_CHANGED:
                 scores[event.side] = event.score_after
             case E.GAME_ENDED:
                 result = event.result
-    return replace(state, pieces=pieces, flags=flags, score=SideTotals(scores[Side.WHITE], scores[Side.BLACK]),
-                   death_count=sum(deaths.values()), deaths_by_side=SideTotals(deaths[Side.WHITE], deaths[Side.BLACK]),
-                   result=result)
+                next_turn = event.turn + 1
+    return replace(view, next_turn=next_turn, pieces=pieces, ground_flags=frozenset(ground),
+                   carriers=frozenset(carriers), score=SideTotals(scores[Side.WHITE], scores[Side.BLACK]),
+                   death_count=deaths, result=result)
 
 
 def _touched(events: tuple[Event, ...], marks: tuple[Mark, ...]) -> set[int | str]:
@@ -165,22 +226,21 @@ def timeline_for_turn(turn: Turn, *, stepped: bool = True) -> Timeline:
     for item in turn.result.command_results:
         pending[item.command.piece_id] = (item.priority, order_marks(initial, item.command))
     revealed = tuple(mark for _, marks in pending.values() for mark in marks)
-    segments = [Segment(initial, initial, REVEAL_MS, revealed)] if revealed else []
+    current = BoardView.from_state(initial)
+    segments = [Segment(current, current, REVEAL_MS, revealed)] if revealed else []
     events = (event for event in turn.result.events if event.kind is not E.COMMAND_ACCEPTED)
-    groups: list[tuple[tuple[Event, ...], set[int | E], set[int | str]]] = []
+    groups: list[tuple[tuple[Event, ...], bool, set[int | str]]] = []
     for stage, grouped in groupby(events, key=_stage):
         batch = tuple(grouped)
         stage_marks = tuple(mark for priority, marks in pending.values() if priority == stage for mark in marks)
         touched = _touched(batch, stage_marks)
-        if (not stepped and isinstance(stage, int) and stage != -2 and groups
-                and all(isinstance(prior, int) and prior != -2 for prior in groups[-1][1])
-                and touched.isdisjoint(groups[-1][2])):
-            prior_events, prior_stages, prior_touched = groups.pop()
-            groups.append((prior_events + batch, prior_stages | {stage}, prior_touched | touched))
+        mergeable = isinstance(stage, int) and not any(mark.action is Action.DEPLOY for mark in stage_marks)
+        if not stepped and mergeable and groups and groups[-1][1] and touched.isdisjoint(groups[-1][2]):
+            prior_events, _, prior_touched = groups.pop()
+            groups.append((prior_events + batch, True, prior_touched | touched))
         else:
-            groups.append((batch, {stage}, touched))
+            groups.append((batch, mergeable, touched))
 
-    current = initial
     for batch, _, _ in groups:
         active = {event.piece_id: event for event in batch if event.kind in (E.COMMAND_SUCCEEDED, E.COMMAND_FAILED)}
         fading = []
@@ -202,11 +262,12 @@ def timeline_for_turn(turn: Turn, *, stepped: bool = True) -> Timeline:
             segments.append(Segment(current, updated, MOVE_MS if moving else FADE_MS, fixed, fading,
                                     rays, immediate_damage=any(event.kind is E.DAMAGE for event in batch)))
         current = updated
-    segments.append(Segment(current, turn.after, FINAL_MS))
+    segments.append(Segment(current, BoardView.from_state(turn.after), FINAL_MS))
     return Timeline(tuple(segments))
 
 
 def build_timeline(transition: Transition) -> Timeline:
     if transition.turn is not None:
         return timeline_for_turn(transition.turn, stepped=transition.stepped)
-    return Timeline((Segment(transition.before, transition.after, 2 * FADE_MS, dissolve=True),))
+    before, after = BoardView.from_state(transition.before), BoardView.from_state(transition.after)
+    return Timeline((Segment(before, after, 2 * FADE_MS, dissolve=True),))

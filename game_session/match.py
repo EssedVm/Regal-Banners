@@ -5,8 +5,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from threading import Event
 
-from engine import Command, GameState, Side, TurnResult, get_observation, new_game, validate_commands, validate_draft
-from engine.serialization import Replay, new_replay, record_turn, verify_replay
+from engine import Command, GameState, Side, TurnResult, get_observation, validate_commands, validate_draft
+from engine.serialization import Replay, VerifiedReplay, new_replay, record_turn
 
 from .bots import Bot, BotRegistry, SearchRequest
 
@@ -86,7 +86,7 @@ class Match:
 
     @property
     def shown(self) -> GameState:
-        return self.snapshot(self.index)
+        return self.live if self._cursor is None else self.snapshot(self._cursor)
 
     @property
     def initial_label(self) -> int:
@@ -132,14 +132,17 @@ class Match:
         side = self.editor
         return self._players[side].orders if side is not None else ()
 
-    def set_draft(self, orders: tuple[Command, ...]) -> None:
+    def set_draft(self, orders: Sequence[Command]) -> None:
         side = self.editor
         if side is None:
             raise MatchError("No human player can order now.")
-        validation = validate_draft(self.live, side, orders)
+        if not isinstance(orders, Sequence) or isinstance(orders, (str, bytes, bytearray)):
+            raise MatchError("Expected a sequence of commands.")
+        draft = tuple(orders)
+        validation = validate_draft(self.live, side, draft)
         if not validation.valid:
             raise MatchError(" ".join(issue.message for issue in validation.issues))
-        self._players[side].orders = orders
+        self._players[side].orders = draft
 
     def commit(self) -> Side:
         side = self.editor
@@ -239,19 +242,21 @@ class Match:
             player.orders, player.ready = (), False
             self._start(side)
 
-    def replace(self, replay: Replay, results: tuple[TurnResult, ...] | None = None) -> None:
-        results = verify_replay(replay) if results is None else results
-        previous = replay.initial_state
+    def replace(self, replay: Replay | VerifiedReplay) -> None:
+        """Install a replay together with the display history verified from that replay."""
+        verified = replay if isinstance(replay, VerifiedReplay) else VerifiedReplay(replay)
+        recording = verified.replay
+        previous = recording.initial_state
         turns = []
-        for result in results:
+        for result in verified.results:
             turns.append(Turn(previous, result))
             previous = result.state
-        self._replay, self._turns, self._cursor = replay, turns, None
+        self._replay, self._turns, self._cursor = recording, turns, None
         self.pause()
         self._reset_orders()
 
     def new(self, state: GameState | None = None) -> None:
-        self.replace(new_replay(state or new_game()), ())
+        self.replace(new_replay(state))
 
     def takeback(self) -> Turn:
         if not self._turns:

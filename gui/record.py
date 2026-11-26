@@ -3,19 +3,21 @@
 from collections import defaultdict
 from dataclasses import dataclass
 
-from engine import Action, Command, Event, EventType as E, FlagStatus, GameState, Piece, PieceType, Side
-from engine.rules import PIECE_STATS
+from engine import (
+    Action, Command, Event, EventType as E, FlagStatus, GameResult, GameState, Piece, PieceType, Side,
+    SideTotals, get_piece_stats,
+)
 from game_session import Turn
 
 PIECE_NAMES = {kind: kind.name.title() for kind in PieceType}
 PIECE_NAMES[PieceType.ROOK] = "Rook"
 
 
-def result_text(state: GameState) -> str:
-    if not state.terminal:
+def result_text(result: GameResult | None, score: SideTotals) -> str:
+    if result is None:
         return ""
-    winner = "Draw" if state.result == "DRAW" else f"{state.result.title()} wins"
-    return f"{winner} · {state.score.white}–{state.score.black}"
+    winner = "Draw" if result is GameResult.DRAW else f"{result.title()} wins"
+    return f"{winner} · {score.white}–{score.black}"
 
 
 def title_for_turn(number: int) -> str:
@@ -28,7 +30,7 @@ def piece_text(state: GameState, piece: Piece) -> str:
         remaining = max(0, piece.available_turn - state.next_turn)
         return f"{label}\nEarliest deployment: Turn {piece.available_turn}\n" + (
             f"{remaining} turns remaining" if remaining else "Eligible for deployment")
-    stats = PIECE_STATS[piece.current_type]
+    stats = get_piece_stats(piece.current_type)
     carrying = any(flag.carrier_id == piece.piece_id for flag in state.flags.values())
     lines = [label, f"{piece.position} · HP {piece.hp}/{piece.max_hp} · Damage {stats.damage}",
              f"Normal priority: {stats.priority}", "Carrying a flag" if carrying else "No carried flag"]
@@ -85,6 +87,9 @@ def event_text(event: Event) -> str:
     if event.piece_type:
         details.append(PIECE_NAMES[event.piece_type])
     if event.score_after is not None:
+        if event.amount is not None:
+            unit = "point" if abs(event.amount) == 1 else "points"
+            details.append(f"{event.amount:+d} {unit}")
         details.append(f"score {event.score_after}")
     if event.result:
         details.append(event.result.title())
@@ -107,7 +112,7 @@ def turn_log(turn: Turn) -> str:
     lines.append(f"Score {after.score.white}–{after.score.black} · Departures this turn: "
                  f"{after.death_count - turn.before.death_count}")
     if after.terminal:
-        lines.append(result_text(after))
+        lines.append(result_text(after.result, after.score))
     return "\n".join(lines)
 
 
@@ -115,6 +120,13 @@ def turn_log(turn: Turn) -> str:
 class RecordLine:
     text: str
     tone: str = "normal"
+
+
+def _score_suffix(event: Event | None, *, include_side: bool = False) -> str:
+    if event is None or event.amount is None:
+        return ""
+    side = f" {event.side.title()}" if include_side else ""
+    return f" ({event.amount:+d}{side})"
 
 
 def notation(turn: Turn) -> tuple[RecordLine, ...]:
@@ -126,8 +138,7 @@ def notation(turn: Turn) -> tuple[RecordLine, ...]:
         if event.kind is E.ATTACK and event.target_piece_id is not None:
             hits[event.priority, event.target_piece_id].append(event)
     departures = {(event.priority, event.piece_id) for event in events if event.kind is E.PIECE_REMOVED}
-    king_points = {event.piece_id: event.side.title() for event in events
-                   if event.kind is E.SCORE_CHANGED and event.flag_id is None}
+    score_events = {(event.piece_id, event.flag_id): event for event in events if event.kind is E.SCORE_CHANGED}
     spawned = sum(event.kind is E.FLAG_SPAWNED for event in events)
     lines = []
 
@@ -143,8 +154,7 @@ def notation(turn: Turn) -> tuple[RecordLine, ...]:
                 attackers = " + ".join(actor(hit.piece_id, hit.origin) for hit in hits[event.priority, piece_id])
                 victim = actor(piece_id, event.origin, event.piece_type)
                 text = f"{attackers} × {victim}" if attackers else f"{victim} departed"
-                if piece_id in king_points:
-                    text += f" (+1 {king_points[piece_id]})"
+                text += _score_suffix(score_events.get((piece_id, None)), include_side=True)
                 lines.append(RecordLine(text, "departure"))
             case E.PIECE_MOVED if piece_id in carriers and event.command.piece_id == piece_id:
                 verb = " swapped with " if event.command.action is Action.PAWN_SWAP else "-"
@@ -165,10 +175,11 @@ def notation(turn: Turn) -> tuple[RecordLine, ...]:
             case E.FLAG_RETURNED:
                 lines.append(RecordLine(f"Flag #{event.flag_id} returned to {event.target}", "flag"))
             case E.FLAG_SCORED:
-                lines.append(RecordLine(f"{label} delivered flag (+1)", "score"))
+                suffix = _score_suffix(score_events.get((piece_id, event.flag_id)))
+                lines.append(RecordLine(f"{label} delivered flag{suffix}", "score"))
             case E.FLAG_SPAWNED if spawned:
                 lines.append(RecordLine(f"{spawned} flag{'s' if spawned != 1 else ''} spawned", "flag"))
                 spawned = 0
             case E.GAME_ENDED:
-                lines.append(RecordLine(result_text(turn.after), "score"))
+                lines.append(RecordLine(result_text(turn.after.result, turn.after.score), "score"))
     return tuple(lines)

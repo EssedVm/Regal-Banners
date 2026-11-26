@@ -5,13 +5,13 @@ from .commands import (
     get_required_deployment, validate_commands, validate_draft,
 )
 from .lifecycle import evaluate_game_end, restart_from_position
-from .models import GameResult, GameState, Observation, Side
+from .models import GameResult, GameState, Observation, PieceType, Side
 from .resolver import resolve_turn
-from .rules import new_pieces
+from .rules import PIECE_STATS, PieceStats, new_pieces
 
 __all__ = [
     "evaluate_game_end", "get_command_limit", "get_game_result", "get_legal_commands",
-    "get_observation", "get_piece_legal_commands", "get_required_deployment", "new_game",
+    "get_observation", "get_piece_legal_commands", "get_piece_stats", "get_required_deployment", "new_game",
     "get_command_placements", "resolve_turn", "restart_from_position", "validate_commands", "validate_draft",
 ]
 
@@ -29,3 +29,8 @@ def get_observation(state: GameState, side: Side) -> Observation:
 def get_game_result(state: GameState) -> GameResult | None:
     """Return the result of a finished game, or None during play."""
     return state.result
+
+
+def get_piece_stats(piece_type: PieceType) -> PieceStats:
+    """Return the published base statistics for a kind of piece."""
+    return PIECE_STATS[piece_type]

@@ -7,15 +7,16 @@ from datetime import datetime
 from pathlib import Path
 
 from engine import (
-    Action, Command, GameState, PieceType, Side, TurnResult, TurnType, get_command_limit, get_piece_legal_commands,
-    get_required_deployment, restart_from_position, validate_draft,
+    Command, GameState, PieceType, Side, get_command_limit, get_required_deployment, restart_from_position,
+    validate_draft,
 )
-from engine.serialization import Replay, load_recording, save_replay, save_state, verify_replay
+from engine.serialization import Replay, VerifiedReplay, load_recording, save_replay, save_state
 from game_session import Bot, Match, MatchError, Turn
 
 from .animation import Mark, Transition, history_marks, order_marks
 from .config import Config
 from .errors import error_text
+from .orders import equivalent, mouse_choices, text_order
 from .record import order_text, title_for_turn
 
 
@@ -33,7 +34,7 @@ class Controller:
         self.transition: Transition | None = None
         self.confirmation: Confirmation | None = None
         self.browsing = False
-        self.loading: Future[tuple[Replay, tuple[TurnResult, ...], Path]] | None = None
+        self.loading: Future[tuple[VerifiedReplay, Path]] | None = None
         self._files = ThreadPoolExecutor(max_workers=1, thread_name_prefix="regal-file")
         self._granted: tuple[GameState, Side] | None = None
         self._settle_error: Replay | None = None
@@ -76,26 +77,15 @@ class Controller:
         return f"({len(self.match.draft())}/{get_command_limit(self.match.live, side)})"
 
     def edit(self, command: Command, *, toggle: bool = False) -> str:
-        self.require_editor()
+        side = self.require_editor()
         state = self.match.live
         draft = {item.piece_id: item for item in self.match.draft()}
         old = draft.get(command.piece_id)
 
-        def equivalent(left: Command, right: Command) -> bool:
-            if (left.piece_id, left.action, left.target) != (right.piece_id, right.action, right.target):
-                return False
-            if left.promotion == right.promotion:
-                return True
-            options = get_piece_legal_commands(state, left.piece_id)
-            promotion_matters = any(option.action is left.action and option.target == left.target
-                                    and option.promotion is not None for option in options)
-            return (not promotion_matters
-                    or (left.promotion or PieceType.QUEEN) == (right.promotion or PieceType.QUEEN))
-
-        if old is not None and equivalent(old, command):
+        if old is not None and equivalent(state, old, command):
             if old != command:
                 candidate = tuple(command if item == old else item for item in draft.values())
-                validation = validate_draft(state, self.require_editor(), candidate)
+                validation = validate_draft(state, side, candidate)
                 if not validation.valid:
                     raise MatchError(" ".join(issue.message for issue in validation.issues))
             if toggle:
@@ -133,39 +123,13 @@ class Controller:
 
     def command_for(self, piece_id: int, target: str, promotion: PieceType | None) -> Command:
         self.require_editor()
-        state = self.match.live
-        options = get_piece_legal_commands(state, piece_id)
-        # A swap's target can also match the ordinary movement geometry.
-        for action in (Action.CASTLE, Action.PAWN_SWAP):
-            if any(option.action is action and option.target == target for option in options):
-                return Command(piece_id, action, target, promotion)
-        action = Action.MOVE if state.turn_type is TurnType.MOVE else Action.ATTACK
-        return Command(piece_id, action, target, promotion)
+        return text_order(self.match.live, piece_id, target, promotion)
 
     def mouse_targets(self, piece_id: int) -> dict[str, tuple[Command, ...]]:
         side = self.editor
-        state = self.match.live
-        piece = state.pieces.get(piece_id)
-        if side is None or piece is None or piece.owner is not side:
+        if side is None:
             return {}
-        options = get_piece_legal_commands(state, piece_id)
-        others = tuple(order for order in self.match.draft() if order.piece_id != piece_id)
-        grouped: dict[str, list[Command]] = {}
-        for command in options:
-            target = command.target
-            if command.action is Action.PICK_FLAG:
-                target = piece.position
-                if not any(flag.position == target for flag in state.flags.values() if flag.position is not None):
-                    continue
-            grouped.setdefault(target, []).append(command)
-        result = {}
-        for target, candidates in grouped.items():
-            preferred = next((command for command in candidates if command.action in (Action.PAWN_SWAP, Action.CASTLE)), None)
-            choices = tuple(command for command in candidates if command.promotion is not None)
-            ordered = (preferred,) if preferred else choices or (candidates[0],)
-            if validate_draft(state, side, (*others, ordered[0])).valid:
-                result[target] = ordered
-        return result
+        return mouse_choices(self.match.live, side, piece_id, self.match.draft())
 
     def mouse_order(self, command: Command) -> None:
         side = self.editor
@@ -315,9 +279,8 @@ class Controller:
         return f'{kind.title()} saved to "{path.resolve()}".'
 
     def start_load(self, path: Path) -> str:
-        def read() -> tuple[Replay, tuple[TurnResult, ...], Path]:
-            replay = load_recording(path)
-            return replay, verify_replay(replay), path
+        def read() -> tuple[VerifiedReplay, Path]:
+            return VerifiedReplay(load_recording(path)), path
 
         self.loading = self._files.submit(read)
         return f'Validating "{path.name}"…'
@@ -327,19 +290,20 @@ class Controller:
             return
         future, self.loading = self.loading, None
         try:
-            replay, turns, path = future.result()
+            verified, path = future.result()
         except (OSError, ValueError, RecursionError) as error:
             self.notify(f"Could not load file. {error_text(error)}", "error", None)
             return
 
         def load() -> str:
             before = self.match.shown
-            self.match.replace(replay, turns)
+            self.match.replace(verified)
             self._reset()
             self._play(before, self.match.live)
             return f'Loaded "{path.name}".'
 
-        self.request(f'Load "{path.name}" ({len(turns)} recorded turns, latest Turn {replay.final_state.turn}) '
+        self.request(f'Load "{path.name}" ({len(verified.results)} recorded turns, '
+                     f'latest Turn {verified.replay.final_state.turn}) '
                      "and replace the current game?", load)
 
     def tick(self) -> None:

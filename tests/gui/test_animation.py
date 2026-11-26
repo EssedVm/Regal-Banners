@@ -1,8 +1,8 @@
 from dataclasses import replace
 
-from engine import Action, Command, EventType, Flag, FlagStatus, new_game, resolve_turn
+from engine import Action, Command, EventType, Flag, FlagStatus, GameState, Side, new_game, resolve_turn
 from game_session import Match, Turn
-from gui.animation import build_timeline, history_marks, timeline_for_turn
+from gui.animation import BoardView, build_timeline, history_marks, timeline_for_turn
 from gui.config import Config
 from gui.console import Console
 from gui.controller import Controller
@@ -26,17 +26,22 @@ def test_batch_damage_departure_and_flag_return_are_reversible():
     white = tuple(order(state, square, Action.ATTACK, "d5") for square in ("c4", "e4"))
     turn = Turn(state, resolve_turn(state, white, ()))
     assert sum(event.kind is EventType.DAMAGE for event in turn.result.events) == 1
+    before, after = BoardView.from_state(state), BoardView.from_state(turn.after)
     for stepped in (True, False):
         axis = timeline_for_turn(turn, stepped=stepped)
-        assert axis.sample(0).shown == state and axis.sample(axis.duration).shown == turn.after
-        assert axis.sample(0, reverse=True).shown == turn.after
-        assert axis.sample(axis.duration, reverse=True).shown == state
+        assert axis.sample(0).shown == before and axis.sample(axis.duration).shown == after
+        assert axis.sample(0, reverse=True).shown == after
+        assert axis.sample(axis.duration, reverse=True).shown == before
+        assert all(not isinstance(view, GameState)
+                   for segment in axis.segments for view in (segment.before, segment.after))
         rays = next(segment for segment in axis.segments if segment.extending)
         assert {ray.origin for ray in rays.rays} == {"c4", "e4"}
         assert rays.before.pieces[victim.piece_id].hp == 4
         removal = next(segment for segment in axis.segments if segment.immediate_damage)
         assert removal.after.pieces[victim.piece_id].position is None
-        assert removal.after.flags[1].status is FlagStatus.PENDING_RETURN
+        assert victim.piece_id not in removal.after.carriers
+        assert removal.after.ground_flags == {"d5"}
+        assert after.ground_flags == {"c4", "d5"}
         assert turn.after.flags[1].position == "c4"
     record = [line.text for line in notation(turn)]
     assert sum("×" in entry for entry in record) == 1
@@ -83,6 +88,34 @@ def test_whole_turn_composes_independent_moves_and_preserves_path_dependencies()
     assert "e4" in dependent.after.board
 
 
+def test_score_surfaces_use_the_recorded_amount_for_departure_and_delivery():
+    opening = new_game()
+    carrier = opening.board["a2"]
+    attacker = opening.board["d2"]
+    king = opening.board["e8"]
+    initial = replace(opening, turn=16, pieces=dict(opening.pieces) | {
+        carrier.piece_id: replace(carrier, position="a3"),
+        attacker.piece_id: replace(attacker, position="d4"),
+        king.piece_id: replace(king, position="e5", castling_right=False),
+    }, flags={1: Flag(1, "c4", FlagStatus.CARRIED, carrier_id=carrier.piece_id)}, next_flag_id=2)
+    attack = resolve_turn(initial, (order(initial, "d4", Action.ATTACK, "e5"),), ())
+    delivery = resolve_turn(attack.state, (order(attack.state, "a3", Action.MOVE, "a2"),), ())
+    for before, result, amount, expected in (
+        (initial, attack, 3, "(+3 White)"),
+        (attack.state, delivery, 2, "delivered flag (+2)"),
+    ):
+        # Render a different recorded award without changing the engine's scoring rules.
+        score = replace(result.state.score, white=before.score.white + amount)
+        events = tuple(replace(event, amount=amount, score_after=score.white)
+                       if event.kind is EventType.SCORE_CHANGED else event for event in result.events)
+        turn = Turn(before, replace(result, state=replace(result.state, score=score), events=events))
+        assert any(expected in line.text for line in notation(turn))
+        assert f"+{amount} points" in turn_log(turn)
+        axis = timeline_for_turn(turn)
+        assert axis.sample(axis.duration).shown.score[Side.WHITE] == score.white
+        assert axis.sample(axis.duration, reverse=True).shown.score == before.score
+
+
 def test_animation_modes_and_cancellation_never_change_results(tmp_path):
     final = []
     for index, options in enumerate(((True, True), (True, False), (False, True))):
@@ -99,7 +132,7 @@ def test_animation_modes_and_cancellation_never_change_results(tmp_path):
             console.submit("commit")
             transition = app.transition
             if options[0]:
-                assert build_timeline(transition).sample(0).shown == match.turns[0].before
+                assert build_timeline(transition).sample(0).shown == BoardView.from_state(match.turns[0].before)
                 console.submit("commit")
                 assert len(match.turns) == 1
                 console.submit("view first")

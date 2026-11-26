@@ -72,7 +72,7 @@ Windows 默认配置文件为 `%LOCALAPPDATA%\Regal Banners\config.toml`，默�
 | [gui/](gui/) | Qt 入口、界面、控制台、动画、谱面、配置和随包 SVG。GUI 控制层通过会话和引擎公共接口操作。 |
 | [tests/](tests/) | 引擎回归、控制台和会话、时间轴以及 Qt Widgets 集成测试。 |
 
-`gui/controller.py` 将鼠标和文字请求交给 `Match.set_draft` 或 `Match.commit`。双方就绪时，会话调用一次 `record_turn`，更新真实快照及公开历史。历史游标独立于真实状态。Qt 窗口使用 `gui/animation.py` 的只读时间轴显示过渡帧，查询与存档始终读取完整逻辑快照。控制台按公共、白方和黑方分流输入及输出，谱面只由公开历史生成。
+`gui/orders.py` 集中解释鼠标和文字下令，`gui/controller.py` 把命令交给 `Match.set_draft` 或 `Match.commit`。会话在接收草稿时固化命令容器，双方锁定后调用一次 `record_turn`，更新真实快照和公开历史。查询与存档使用完整快照，Qt 动画使用独立的 `BoardView` 绘制数据。读档在后台建立 `VerifiedReplay`，得到用户确认后由会话同时更新正式局面、历史和游标。
 
 维护指南包含新增命令、修改配置、棋盘、动画、谱面、素材、Bot 和存档格式的具体入口。[维护与验收指南](docs/第二阶段维护与验收.md)
 

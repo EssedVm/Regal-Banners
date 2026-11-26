@@ -13,7 +13,8 @@ BACK_RANK = (
     PieceType.ROOK, PieceType.KNIGHT, PieceType.BISHOP, PieceType.QUEEN,
     PieceType.KING, PieceType.BISHOP, PieceType.KNIGHT, PieceType.ROOK,
 )
-PROMOTION_TYPES = (PieceType.QUEEN, PieceType.ROOK, PieceType.BISHOP, PieceType.KNIGHT)
+DEFAULT_PROMOTION = PieceType.QUEEN
+PROMOTION_TYPES = (DEFAULT_PROMOTION, PieceType.ROOK, PieceType.BISHOP, PieceType.KNIGHT)
 PROMOTION_HEAL = 3
 MAX_TURNS = 100
 MAX_DEATHS = 64

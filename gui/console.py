@@ -7,7 +7,7 @@ from functools import partial
 from pathlib import Path
 from typing import Callable
 
-from engine import Action, Command, PieceType, Side
+from engine import DEFAULT_PROMOTION, PROMOTION_TYPES, Action, Command, PieceType, Side
 from game_session import MatchError
 
 from .config import display
@@ -88,9 +88,11 @@ COMMANDS = {
                            "Show a public turn, piece, or flag log.", "Defaults to the observed or latest recorded turn. No confirmation.", "inspect id 13"),
     "takeback": CommandSpec("takeback", "takeback", "Undo the latest completed turn.",
                             "Targets the live game even while observing. Requires confirmation.", "takeback"),
-    "order": CommandSpec("order", "order <from> <to> [Q|R|B|N] | order <square> | order deploy <piece_id> <to>\n"
+    "order": CommandSpec("order", f"order <from> <to> [{'|'.join(PROMOTION_TYPES)}] | order <square> | "
+                         "order deploy <piece_id> <to>\n"
                          "       order remove <square|piece_id> | order clear | order list", "Edit or list your secret orders.",
-                         "Live human ordering only. A single square picks up a flag. Promotion defaults to Q. No confirmation.", "order e2 e4", True),
+                         "Live human ordering only. A single square picks up a flag. "
+                         f"Promotion defaults to {DEFAULT_PROMOTION}. No confirmation.", "order e2 e4", True),
     "commit": CommandSpec("commit", "commit", "Lock your secret orders.",
                           "Live human ordering only. An empty set is accepted if legal. No confirmation.", "commit", True),
     "repeat": CommandSpec("repeat", "repeat [white|black]", "Restart Bot searches.",
@@ -321,7 +323,7 @@ class Console:
                 promotion = None
                 if len(args) == 3:
                     symbol = args[2].upper()
-                    if symbol not in ("Q", "R", "B", "N"):
+                    if symbol not in PROMOTION_TYPES:
                         raise UsageError
                     promotion = PieceType(symbol)
                 actor = app.piece_id_at(square(args[0]))

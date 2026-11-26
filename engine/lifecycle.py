@@ -3,7 +3,7 @@
 from dataclasses import replace
 
 from .models import FlagStatus, GameResult, GameState, Piece, PieceType, SideTotals, Square
-from .rules import DEPLOY_DELAY, MAX_DEATHS, MAX_TURNS, PIECE_STATS, PROMOTION_HEAL
+from .rules import DEFAULT_PROMOTION, DEPLOY_DELAY, MAX_DEATHS, MAX_TURNS, PIECE_STATS, PROMOTION_HEAL
 
 
 def moved_piece(piece: Piece, target: Square) -> Piece:
@@ -25,7 +25,7 @@ def deployed_piece(piece: Piece, target: Square) -> Piece:
 
 def promoted_piece(piece: Piece, requested: PieceType | None) -> Piece:
     maximum = PIECE_STATS[PieceType.PAWN].hp
-    return replace(piece, current_type=requested or PieceType.QUEEN, max_hp=maximum,
+    return replace(piece, current_type=requested or DEFAULT_PROMOTION, max_hp=maximum,
                    hp=min(piece.hp + PROMOTION_HEAL, maximum), pawn_double_bonus_turn=None)
 
 

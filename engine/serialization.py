@@ -2,7 +2,7 @@
 
 import json
 from collections.abc import Sequence
-from dataclasses import MISSING, dataclass, fields, is_dataclass, replace
+from dataclasses import MISSING, dataclass, field, fields, is_dataclass, replace
 from enum import StrEnum
 from functools import cache
 from pathlib import Path
@@ -42,6 +42,11 @@ class RecordedTurn:
     black_commands: tuple[Command, ...]
     events: tuple[Event, ...]
 
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "white_commands", tuple(self.white_commands))
+        object.__setattr__(self, "black_commands", tuple(self.black_commands))
+        object.__setattr__(self, "events", tuple(self.events))
+
 
 @dataclass(frozen=True, slots=True)
 class Replay:
@@ -50,6 +55,20 @@ class Replay:
     initial_state: GameState
     turns: tuple[RecordedTurn, ...]
     final_state: GameState
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "turns", tuple(self.turns))
+
+
+@dataclass(frozen=True, slots=True)
+class VerifiedReplay:
+    """A recording paired with the results of verifying its own turns."""
+
+    replay: Replay
+    results: tuple[TurnResult, ...] = field(init=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "results", verify_replay(self.replay))
 
 
 def _encode(value: object) -> object:
