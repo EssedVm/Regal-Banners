@@ -50,7 +50,7 @@ class BotRegistry:
         key = bot.bot_id
         if not isinstance(key, str) or not re.fullmatch(r"[a-z][a-z0-9_-]*", key) or key == "human" or key in self._bots:
             raise ValueError(f"Invalid or duplicate Bot ID: {key}.")
-        if not isinstance(bot.name, str) or not bot.name.strip() or not bot.name.isprintable() or not callable(bot.search):
+        if not isinstance(bot.name, str) or not bot.name.strip() or not callable(bot.search):
             raise ValueError("A Bot requires a name and callable search.")
         for name in ("depth", "time"):
             parameter = getattr(bot, name)

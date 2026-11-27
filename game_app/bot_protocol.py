@@ -29,6 +29,7 @@ ERRORS = {
     "dependency": "Plugin imports an unavailable module.",
     "import": "Plugin raised an error during import.",
     "factory": "Invalid create_bot() or Bot metadata.",
+    "search_interface": "Bot search must be synchronous and accept one SearchRequest argument.",
     "search": "Plugin raised an error during search.",
     "commands": "Plugin returned invalid command data.",
     "protocol": "Invalid Bot protocol message.",

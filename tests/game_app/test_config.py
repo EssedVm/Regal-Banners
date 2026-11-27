@@ -2,6 +2,7 @@ import json
 import sys
 import tomllib
 from pathlib import Path
+from threading import Event, Thread
 
 import pytest
 
@@ -129,10 +130,10 @@ def test_failed_console_write_preserves_disk_and_runtime(tmp_path, monkeypatch):
     config.initialize()
     original = config.file.read_bytes()
 
-    def fail_replace(path, destination):
+    def fail_replace(*args):
         raise PermissionError("replace denied")
 
-    monkeypatch.setattr("game_app.config.replace_retaining", fail_replace)
+    monkeypatch.setattr(config_module, "replace_windows" if sys.platform == "win32" else "replace_retaining", fail_replace)
     with pytest.raises(PermissionError, match="replace denied"):
         config.set("animation.speed", "2")
 
@@ -186,10 +187,10 @@ def test_failed_migration_preserves_original_file_and_runtime(tmp_path, monkeypa
 
         monkeypatch.setattr(Path, "open", fail_backup)
     else:
-        def fail_replace(path, destination):
+        def fail_replace(*args):
             raise PermissionError("replace denied")
 
-        monkeypatch.setattr("game_app.config.replace_retaining", fail_replace)
+        monkeypatch.setattr(config_module, "replace_windows" if sys.platform == "win32" else "replace_retaining", fail_replace)
 
     with pytest.raises(PermissionError, match=failure):
         config.reload()
@@ -236,17 +237,32 @@ def test_external_edit_after_last_check_is_preserved(tmp_path, monkeypatch, oper
     assert config.get("board.orientation") == "black"
 
 
-def test_conflict_recovery_keeps_a_second_concurrent_edit(tmp_path, monkeypatch):
+@pytest.fixture
+def exchange_files(monkeypatch):
+    if sys.platform == "win32":
+        # Exercise the Unix exchange recovery path with a controlled exchange on Windows.
+        monkeypatch.setattr(config_module, "_WINDOWS_REPLACEMENT", False, raising=False)
+
+        def replace(source, destination):
+            previous = destination.read_bytes()
+            source.replace(destination)
+            source.write_bytes(previous)
+            return source
+
+        return replace
+    return config_module.replace_retaining
+
+
+def test_conflict_recovery_keeps_a_second_concurrent_edit(tmp_path, monkeypatch, exchange_files):
     config = Config(tmp_path / "config.toml")
     config.initialize()
     first = b'config_version = 1\n[board]\norientation = "black"\n'
     second = b'config_version = 1\n[board]\ncoordinates = false\n'
-    replace = config_module.replace_retaining
     edits = iter((first, second))
 
     def edit_during_replace(source, destination):
         destination.write_bytes(next(edits))
-        return replace(source, destination)
+        return exchange_files(source, destination)
 
     monkeypatch.setattr(config_module, "replace_retaining", edit_during_replace)
     with pytest.raises(ConfigError, match="changed on disk") as caught:
@@ -257,6 +273,109 @@ def test_conflict_recovery_keeps_a_second_concurrent_edit(tmp_path, monkeypatch)
     assert recovery.read_bytes() == second
     assert str(recovery) in str(caught.value)
     assert config.get("animation.speed") == 1 and config.get("board.orientation") == "white"
+
+
+def test_exchange_verification_failure_restores_previous_file(tmp_path, monkeypatch, exchange_files):
+    config = Config(tmp_path / "config.toml")
+    config.initialize()
+    original = config.file.read_bytes()
+    displaced = []
+    read_bytes = Path.read_bytes
+
+    def exchange(source, destination):
+        previous = exchange_files(source, destination)
+        if not displaced:
+            displaced.append(previous)
+        return previous
+
+    def read(path):
+        if displaced and path == displaced[0]:
+            raise PermissionError("cannot check the first displaced file")
+        return read_bytes(path)
+
+    monkeypatch.setattr(config_module, "replace_retaining", exchange)
+    monkeypatch.setattr(Path, "read_bytes", read)
+    with pytest.raises(ConfigError):
+        config.set("animation.speed", "2")
+    assert config.file.read_bytes() == original and config.get("animation.speed") == 1
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows replacement semantics")
+def test_windows_config_remains_visible_during_replacement(tmp_path):
+    import ctypes
+    from ctypes import wintypes
+
+    attributes = ctypes.WinDLL("kernel32", use_last_error=True).GetFileAttributesW
+    attributes.argtypes = (wintypes.LPCWSTR,)
+    attributes.restype = wintypes.DWORD
+    config = Config(tmp_path / "config.toml")
+    config.initialize()
+    ready, stop = Event(), Event()
+    errors = []
+
+    def read_path():
+        path = str(config.file)
+        while not stop.is_set():
+            if attributes(path) == 0xFFFFFFFF:
+                errors.append(ctypes.get_last_error())
+            ready.set()
+
+    reader = Thread(target=read_path)
+    reader.start()
+    try:
+        assert ready.wait(5)
+        for speed in range(2, 82):
+            config.set("animation.speed", str(speed))
+    finally:
+        stop.set()
+        reader.join()
+    assert not errors, f"GetFileAttributesW errors: {set(errors)} ({len(errors)} observations)"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows file sharing")
+def test_windows_config_rejects_a_change_with_an_open_writer(tmp_path):
+    import ctypes
+    import msvcrt
+    import os
+    from ctypes import wintypes
+
+    config = Config(tmp_path / "config.toml")
+    config.initialize()
+    original = config.file.read_bytes()
+    edited = original.replace(b'orientation = "white"', b'orientation = "black"')
+    assert len(edited) == len(original) and edited != original
+    create = ctypes.WinDLL("kernel32", use_last_error=True).CreateFileW
+    create.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
+                       wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE)
+    create.restype = wintypes.HANDLE
+    handle = create(str(config.file), 0x40000000, 7, None, 3, 0, None)
+    assert handle != ctypes.c_void_p(-1).value
+    with os.fdopen(msvcrt.open_osfhandle(handle, os.O_WRONLY | os.O_BINARY), "wb") as stream:
+        with pytest.raises(ConfigError, match="Configuration is in use"):
+            config.set("animation.speed", "2")
+        stream.write(edited)
+    assert config.file.read_bytes() == edited
+    assert config.get("animation.speed") == 1
+    config.reload()
+    config.set("animation.speed", "2")
+    assert config.get("board.orientation") == "black"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows replacement semantics")
+def test_windows_config_does_not_need_to_read_backup_after_publication(tmp_path, monkeypatch):
+    config = Config(tmp_path / "config.toml")
+    config.initialize()
+    read_bytes = Path.read_bytes
+
+    def read(path):
+        if path.suffix == ".previous":
+            raise PermissionError("recovery copy cannot be checked")
+        return read_bytes(path)
+
+    monkeypatch.setattr(Path, "read_bytes", read)
+    config.set("animation.speed", "2")
+    assert config.get("animation.speed") == 2
+    assert tomllib.loads(config.file.read_text(encoding="utf-8"))["animation"]["speed"] == 2
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows path semantics")
@@ -289,7 +408,7 @@ def test_retrying_failed_migration_reuses_identical_backup(tmp_path, monkeypatch
     def deny_replacement(*args, **kwargs):
         raise PermissionError("replace denied")
 
-    monkeypatch.setattr("game_app.config.replace_retaining", deny_replacement)
+    monkeypatch.setattr(config_module, "replace_windows" if sys.platform == "win32" else "replace_retaining", deny_replacement)
     for _ in range(2):
         with pytest.raises(PermissionError, match="replace denied"):
             config.reload()

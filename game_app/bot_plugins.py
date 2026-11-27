@@ -45,7 +45,7 @@ def _spawn(directory: Path) -> subprocess.Popen:
     if getattr(sys, "frozen", False):
         argv.append(WORKER_ARGUMENT)
     else:
-        argv.extend(("-B", "-m", "game_app.bot_worker"))
+        argv.extend(("-B", "-P", "-m", "game_app.bot_worker"))
         app_root = str(Path(__file__).resolve().parents[1])
         env = os.environ | {"PYTHONPATH": os.pathsep.join(filter(None, (app_root, os.getenv("PYTHONPATH"))))}
     return subprocess.Popen(
@@ -81,19 +81,22 @@ def _exchange(request: dict, cancelled: Event, timeout: float) -> object:
         write_message(directory / "request.json", request)
         process = _spawn(directory)
 
-        def check() -> None:
+        try:
+            while True:
+                if cancelled.is_set():
+                    raise BotProcessError("Bot task cancelled.")
+                remaining = deadline - monotonic()
+                if remaining <= 0:
+                    raise BotProcessError("Bot task timed out.")
+                try:
+                    exit_code = process.wait(timeout=min(POLL_INTERVAL, remaining))
+                except subprocess.TimeoutExpired:
+                    continue
+                break
             if cancelled.is_set():
                 raise BotProcessError("Bot task cancelled.")
-            if monotonic() >= deadline:
-                raise BotProcessError("Bot task timed out.")
-            if (exit_code := process.poll()) not in (None, 0):
+            if exit_code != 0:
                 raise BotProcessError(f"Bot worker exited with status {exit_code}.")
-
-        try:
-            while process.poll() is None:
-                check()
-                cancelled.wait(POLL_INTERVAL)
-            check()
             try:
                 response = fields(read_message(directory / "response.json"), "id", "side", "turn", "status", "result")
             except FileNotFoundError as error:

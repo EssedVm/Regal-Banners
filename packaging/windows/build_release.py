@@ -15,6 +15,8 @@ from tempfile import TemporaryDirectory
 from time import gmtime
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
+from _licenses import check_native_licenses
+
 
 PYTHON = (3, 12, 14)
 APP_NAME = "Regal Banners"
@@ -97,6 +99,7 @@ def build(source: Path, work: Path, output: Path, revision: str, timestamp: int,
                            package, name, capture=True).stdout.strip()
         shutil.copyfile(license_path, licenses / filename)
 
+    check_native_licenses({path.relative_to(bundle).as_posix() for path in bundle.rglob("*") if path.is_file()})
     _zip(bundle, staging / f"Regal-Banners-{version}-windows-x64.zip", timestamp)
     metadata = {
         "revision": revision, "version": version, "python": sys.version,
@@ -138,7 +141,11 @@ def main() -> int:
             source = temporary / "source"
             source_zip.extractall(source)
         destination = build(source, temporary / "work", output, revision, int(timestamp), wheelhouse)
-    print(f"Release artifacts: {destination}")
+    message = f"Release artifacts: {destination}"
+    try:
+        print(message)
+    except UnicodeEncodeError as error:
+        print(message.encode(error.encoding, "backslashreplace").decode(error.encoding))
     return 0
 
 

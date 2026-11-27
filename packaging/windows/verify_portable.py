@@ -14,6 +14,8 @@ from pathlib import Path
 from time import monotonic, sleep
 from zipfile import ZipFile
 
+from _licenses import check_native_licenses
+
 
 APP = "Regal Banners"
 CALLBACK = ctypes.WINFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p) if os.name == "nt" else None
@@ -116,13 +118,14 @@ def configure(root: Path):
     config.write_text(text.replace("enabled = true", "enabled = false") + "\n# 手改设置\n", encoding="utf-8")
 
 
-def latest_save(root: Path, window, *, newer_than=()):
+def latest_save(root: Path, window, *, newer_than=(), directory: Path | None = None):
     deadline = monotonic() + 4
     known = set(newer_than)
+    destination = directory if directory is not None else root / "saves"
     while monotonic() < deadline:
         command(window, "save game")
         sleep(0.2)
-        paths = [path for path in (root / "saves").glob("*.json") if path not in known and path.stat().st_size]
+        paths = [path for path in destination.glob("*.json") if path not in known and path.stat().st_size]
         if paths:
             path = max(paths, key=lambda path: path.stat().st_mtime_ns)
             return path, json.loads(path.read_text(encoding="utf-8"))
@@ -139,6 +142,7 @@ def extract(bundle: Path, directory: Path) -> Path:
         for name in ("bot/", "saves/", "logs/", f"{APP}.exe", "config.toml", "用户使用说明.md",
                      "许可证及第三方许可声明.md", "_internal/licenses/Python.txt"):
             assert f"{APP}/{name}" in files, name
+        check_native_licenses({name.removeprefix(f"{APP}/") for name in files if name.startswith(f"{APP}/")})
         assert len([name for name in files if name.startswith(f"{APP}/_internal/gui/assets/") and name.endswith(".svg")]) == 13
         assert archive.testzip() is None
         archive.extractall(directory)
@@ -153,6 +157,7 @@ def verify(bundle: Path, workspace: Path) -> None:
     config = root / "config.toml"
     fixture = Path(__file__).with_name("fixtures") / "portable_fixture.py"
     shutil.copyfile(fixture, root / "bot" / fixture.name)
+    absolute_saves = workspace / "绝对档案 目录"
     log_file = root / "logs" / "bots.log"
     with launch(root, root) as (_, window):
         eventually(lambda: log_file.exists() and "Registered Bot portable_fixture" in log_file.read_text(encoding="utf-8"),
@@ -166,6 +171,9 @@ def verify(bundle: Path, workspace: Path) -> None:
         command(window, "commit")
         local, game = latest_save(root, window)
         assert game["final_state"]["turn"] == 2 and {"e4", "e5"} <= board_positions(game)
+        command(window, f'config set save.directory "{absolute_saves}"')
+        eventually(lambda: tomllib.loads(config.read_text(encoding="utf-8"))["save"]["directory"] == str(absolute_saves),
+                   "absolute save directory being written")
     print("Native window, configuration write, local human round and save passed.", flush=True)
 
     moved = workspace / "搬移后 游戏"
@@ -175,7 +183,11 @@ def verify(bundle: Path, workspace: Path) -> None:
     before = log_file.read_bytes()
     with launch(root, workdir) as (_, window):
         eventually(lambda: len(log_file.read_bytes()) > len(before), "Bot registration after moving the directory")
-        sleep(0.15)  # The GUI installs discovered Bots on its next timer tick.
+        _, saved = latest_save(root, window, directory=absolute_saves)
+        assert saved["final_state"]["turn"] == 1
+        command(window, "config reset save.directory")
+        eventually(lambda: tomllib.loads((root / "config.toml").read_text(encoding="utf-8"))["save"]["directory"] == "saves",
+                   "relative save directory being restored")
         command(window, "player black portable_fixture")
         command(window, "yes")
         command(window, "depth black 2")

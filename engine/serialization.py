@@ -1,7 +1,7 @@
 """Versioned JSON snapshots and verified replay for the public engine API."""
 
 import json
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import MISSING, InitVar, dataclass, field, fields, is_dataclass, replace
 from enum import StrEnum
 from functools import cache
@@ -70,9 +70,12 @@ class VerifiedReplay:
 
     def __post_init__(self, _legacy: bool) -> None:
         replay = self.replay
+        _check_native(GameState, replay.initial_state, "replay.initial_state")
         _check_state(replay.initial_state)
         if replay.final_state is not replay.initial_state:
+            _check_native(GameState, replay.final_state, "replay.final_state")
             _check_state(replay.final_state)
+        _check_native(tuple[RecordedTurn, ...], replay.turns, "replay.turns")
         results = _verify_replay(replay, legacy=_legacy)
         if _legacy:
             turns = tuple(replace(turn, events=result.events)
@@ -134,6 +137,33 @@ def _record_fields(kind: type) -> tuple[dict[str, type], frozenset[str]]:
     return get_type_hints(kind), frozenset(
         field.name for field in fields(kind) if field.default is MISSING and field.default_factory is MISSING
     )
+
+
+def _check_native(kind: type, value: object, path: str) -> None:
+    """Check in-memory records against the same field types used to parse JSON."""
+    origin = get_origin(kind)
+    if origin is UnionType:
+        if value is not None:
+            _check_native(get_args(kind)[0], value, path)
+        return
+    if origin is Mapping:
+        if not isinstance(value, Mapping):
+            raise DataFormatError(f"{path} must be a mapping.")
+        key_type, item_type = get_args(kind)
+        for key, item in value.items():
+            _check_native(key_type, key, f"{path} key")
+            _check_native(item_type, item, f"{path}[{key}]")
+        return
+    if type(value) is not (origin or kind):
+        raise DataFormatError(f"{path} must have type {(origin or kind).__name__}.")
+    if origin is tuple:
+        item_type = get_args(kind)[0]
+        for index, item in enumerate(value):
+            _check_native(item_type, item, f"{path}[{index}]")
+    elif is_dataclass(kind):
+        types, _ = _record_fields(kind)
+        for name, member in types.items():
+            _check_native(member, getattr(value, name), f"{path}.{name}")
 
 
 def _record(kind: type[T], value: object, path: str) -> T:

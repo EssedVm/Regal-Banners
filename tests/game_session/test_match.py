@@ -6,8 +6,9 @@ import pytest
 from engine import Action, Command, Side
 from engine.serialization import (
     DataFormatError, RecordedTurn, Replay, ReplayMismatchError, VerifiedReplay, new_replay, record_turn,
+    replay_from_dict, replay_to_dict,
 )
-from game_session import Bot, Match, MatchError
+from game_session import Bot, BotRegistry, Match, MatchError
 
 
 @pytest.fixture
@@ -85,6 +86,50 @@ def test_verified_replay_cannot_be_changed_through_retained_containers(match):
     match.replace(replay=verified)
     assert match.replay == original
     assert match.turns[0].result == result
+
+
+@pytest.mark.parametrize(("field", "error"), [("hp", r"\.hp"), ("turn", r"turns\[0\]\.turn"),
+                                             ("event", r"\.priority")])
+def test_replace_rejects_fields_that_cannot_round_trip(match, field, error):
+    start = new_replay()
+    pawn = start.initial_state.board["e2"]
+    move = Command(pawn.piece_id, Action.MOVE, "e4")
+    replay, _ = record_turn(start, (move,), ())
+    if field == "hp":
+        state = replace(start.initial_state, pieces=dict(start.initial_state.pieces) | {
+            pawn.piece_id: replace(pawn, hp=float(pawn.hp)),
+        })
+        invalid = new_replay(state)
+    elif field == "turn":
+        invalid = replace(replay, turns=(replace(replay.turns[0], turn=True),))
+    else:
+        (turn,) = replay.turns
+        events = tuple(replace(event, priority=float(event.priority)) if event.priority is not None else event
+                       for event in turn.events)
+        invalid = replace(replay, turns=(replace(turn, events=events),))
+    with pytest.raises(DataFormatError, match=error):
+        replay_from_dict(replay_to_dict(invalid))
+
+    match.commit()
+    match.commit()
+    match.settle()
+    match.commit()
+    draft = (Command(match.live.board["c7"].piece_id, Action.PICK_FLAG),)
+    match.set_draft(draft)
+    match.navigate(0)
+    previous = match.replay, match.turns, match.cursor
+    with pytest.raises(DataFormatError, match=error):
+        match.replace(invalid)
+    assert (match.replay, match.turns, match.cursor) == previous
+    match.navigate(None)
+    assert match.ready(Side.WHITE) and match.draft() == draft
+
+
+def test_direct_bot_registration_accepts_existing_display_names():
+    registry = BotRegistry()
+    bot = Bot("fixture", "Bot 👩‍💻", lambda request: ())
+    registry.register(bot)
+    assert registry.get("fixture") is bot
 
 
 def test_closed_match_rejects_replacement_before_changing_state(match):

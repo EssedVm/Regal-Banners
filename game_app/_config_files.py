@@ -69,30 +69,99 @@ def publish_new(source: Path, destination: Path) -> None:
 
 
 def replace_retaining(source: Path, destination: Path) -> Path:
-    """Replace a file and preserve the exact object displaced by the operation."""
-    if os.name == "nt":
-        return _replace_windows(source, destination)
+    """Exchange two names on platforms that support atomic exchange."""
     _exchange_unix(source, destination)
     return source
 
 
-def _replace_windows(source: Path, destination: Path) -> Path:
+@contextmanager
+def _windows_file(path: Path, access: int, share: int, *, flags: int = 0):
     from ctypes import wintypes
 
-    replace = ctypes.WinDLL("kernel32", use_last_error=True).ReplaceFileW
-    replace.argtypes = (wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.LPCWSTR,
-                        wintypes.DWORD, ctypes.c_void_p, ctypes.c_void_p)
-    replace.restype = wintypes.BOOL
-    backup = source.with_name(source.name + ".previous")
-    if replace(str(destination), str(source), str(backup), 0, None, None):
-        return backup
-    code = ctypes.get_last_error()
-    if code == 1177:  # The original filename moved to the backup.
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    create, close = kernel.CreateFileW, kernel.CloseHandle
+    create.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
+                       wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE)
+    create.restype = wintypes.HANDLE
+    close.argtypes = (wintypes.HANDLE,)
+    handle = create(str(path), access, share, None, 3, flags, None)  # OPEN_EXISTING
+    if handle == ctypes.c_void_p(-1).value:
+        code = ctypes.get_last_error()
+        raise OSError(None, ctypes.FormatError(code), str(path), code)
+    try:
+        yield handle
+    finally:
+        close(handle)
+
+
+def _copy_windows_access(current, staged, destination: Path) -> None:
+    from ctypes import wintypes
+
+    security = ctypes.WinDLL("advapi32", use_last_error=True)
+    read, write = security.GetKernelObjectSecurity, security.SetKernelObjectSecurity
+    read.argtypes = (wintypes.HANDLE, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD,
+                     ctypes.POINTER(wintypes.DWORD))
+    write.argtypes = (wintypes.HANDLE, wintypes.DWORD, ctypes.c_void_p)
+    read.restype = write.restype = wintypes.BOOL
+    dacl = 4  # DACL_SECURITY_INFORMATION
+    size = wintypes.DWORD()
+    read(current, dacl, None, 0, ctypes.byref(size))
+    if not size.value:
+        code = ctypes.get_last_error()
+        raise OSError(None, ctypes.FormatError(code), str(destination), code)
+    descriptor = ctypes.create_string_buffer(size.value)
+    if not read(current, dacl, descriptor, size, ctypes.byref(size)):
+        code = ctypes.get_last_error()
+        raise OSError(None, ctypes.FormatError(code), str(destination), code)
+    if not write(staged, dacl, descriptor):
+        code = ctypes.get_last_error()
+        raise OSError(None, ctypes.FormatError(code), str(destination), code)
+
+
+def replace_windows(source: Path, destination: Path, expected: bytes) -> bool:
+    """Verify the destination with writers excluded, then publish in one rename."""
+    import _winapi
+    import msvcrt
+    from ctypes import wintypes
+
+    class RenameInfo(ctypes.Structure):
+        _fields_ = [("flags", wintypes.DWORD), ("root", wintypes.HANDLE),
+                    ("length", wintypes.DWORD), ("name", wintypes.WCHAR * 1)]
+
+    rename = ctypes.WinDLL("kernel32", use_last_error=True).SetFileInformationByHandle
+    rename.argtypes = (wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD)
+    rename.restype = wintypes.BOOL
+    filename = str(destination).encode("utf-16-le")
+    buffer = ctypes.create_string_buffer(ctypes.sizeof(RenameInfo) + len(filename))
+    info = RenameInfo.from_buffer(buffer)
+    info.flags = 3  # FILE_RENAME_REPLACE_IF_EXISTS | FILE_RENAME_POSIX_SEMANTICS
+    info.length = len(filename)
+    ctypes.memmove(ctypes.addressof(buffer) + RenameInfo.name.offset, filename, len(filename))
+
+    # Deny write access, including handles that were already open. Share deletion
+    # so the single-step rename can replace the open destination.
+    with _windows_file(destination, 0x80000000, 5, flags=0x00200000) as current:
+        if destination.is_symlink():
+            return False
+        # The CRT owns its handle. Duplicate it so the original guard remains active.
+        process = _winapi.GetCurrentProcess()
+        duplicate = _winapi.DuplicateHandle(process, current, process, 0, False, _winapi.DUPLICATE_SAME_ACCESS)
         try:
-            publish_new(backup, destination)
+            descriptor = msvcrt.open_osfhandle(duplicate, os.O_RDONLY | os.O_BINARY)
         except OSError:
-            raise OSError(errno.EIO, "Original configuration retained here", str(backup)) from None
-    raise OSError(None, ctypes.FormatError(code), str(destination), code)
+            _winapi.CloseHandle(duplicate)
+            raise
+        with os.fdopen(descriptor, "rb") as stream:
+            if stream.read(len(expected) + 1) != expected:
+                return False
+            with _windows_file(source, 0x50000, 7) as staged:  # DELETE | WRITE_DAC
+                _copy_windows_access(current, staged, destination)
+                if not os.path.samestat(os.fstat(stream.fileno()), destination.lstat()):
+                    return False
+                if not rename(staged, 22, buffer, len(buffer)):  # FileRenameInfoEx
+                    code = ctypes.get_last_error()
+                    raise OSError(None, ctypes.FormatError(code), str(destination), code)
+    return True
 
 
 def _exchange_unix(source: Path, destination: Path) -> None:

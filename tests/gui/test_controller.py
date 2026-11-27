@@ -1,4 +1,5 @@
 import json
+import sys
 from dataclasses import replace
 from pathlib import Path
 from queue import Queue
@@ -272,10 +273,11 @@ def test_configuration_write_failure_preserves_memory_and_disk(game, monkeypatch
     config = app.config
     snapshot = config.file.read_bytes()
 
-    def fail_replace(self, target):
+    def fail_replace(source, target, *args):
         raise PermissionError(13, "localized system message", str(target))
 
-    monkeypatch.setattr("game_app.config.replace_retaining", fail_replace)
+    backend = "replace_windows" if sys.platform == "win32" else "replace_retaining"
+    monkeypatch.setattr(f"game_app.config.{backend}", fail_replace)
     console.submit("config set animation.speed 3")
     assert console.lines()[-1].text.startswith("Error: Access denied")
     assert config.get("animation.speed") == 1 and config.file.read_bytes() == snapshot

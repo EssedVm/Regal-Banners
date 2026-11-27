@@ -73,9 +73,9 @@ Windows 的默认数据目录位于系统的 Local AppData 目录下，与旧版
 | 调整动画和方向 | `config set animation.speed 2`、`config set animation.enabled false`、`config set board.orientation black` |
 | 修改或恢复配置 | `config set save.directory "D:\Chess Games"`、`config reload`、`config reset all` |
 
-存档只记录规则状态、已结算历史和公开事件。读取失败时当前对局保持原样。配置可用文本编辑器修改，执行 `config reload` 后生效，校验失败时继续使用原有效配置。
+存档只记录规则状态、已结算历史和公开事件。读取失败时当前对局保持原样。配置可用文本编辑器修改，执行 `config reload` 后生效，校验失败时继续使用原有效配置。`bot.directory` 的修改在下次启动并重新扫描后生效。
 
-外部修改后请先执行 `config reload`，再使用 `config set` 或 `config reset`。若冲突信息给出了额外保留文件的路径，请核对该文件与当前配置，再决定采用哪个版本。已有版本的配置可以通过符号链接读取，设置、重置和自动迁移需要普通配置文件。启动发现配置损坏或版本不兼容时，控制台会指出文件和原因，并使用默认设置。修正原文件后可重载。运行中误删配置时，`config reload` 可恢复最近一次有效的配置文件。
+外部修改后请先执行 `config reload`，再使用 `config set` 或 `config reset`。Windows 提示配置正在使用时，先完成外部编辑并关闭写入文件的程序，再重载。若冲突信息给出了额外保留文件的路径，请核对该文件与当前配置，再决定采用哪个版本。已有版本的配置可以通过符号链接读取，设置、重置和自动迁移需要普通配置文件。启动发现配置损坏或版本不兼容时，控制台会指出文件和原因，并使用默认设置。修正原文件后可重载。运行中误删配置时，`config reload` 可恢复最近一次有效的配置文件。
 
 - 桌面入口找不到 Qt 时，确认启动和安装用了同一虚拟环境，再执行该环境的 `python -m pip install ".[gui]"`。用 `python -m gui` 可查看启动错误。
 - 棋盘无法下令时，确认当前为真人下令阶段。观察结束用 `view live` 恢复权限，动画期间可继续查询或浏览谱面。

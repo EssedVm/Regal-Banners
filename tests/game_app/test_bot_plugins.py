@@ -112,6 +112,70 @@ def test_real_worker_gets_only_observation_and_advances_a_valid_round(tmp_path, 
         match.close()
 
 
+def test_worker_imports_application_from_a_conflicting_working_directory(tmp_path, monkeypatch):
+    cwd = tmp_path / "other checkout"
+    shadow = cwd / "engine"
+    shadow.mkdir(parents=True)
+    (shadow / "__init__.py").write_text("# This checkout has no Bot API yet.\n", encoding="utf-8")
+    plugin(tmp_path, "fixture.py", GOOD)
+    monkeypatch.chdir(cwd)
+    result = discover(tmp_path)
+    assert not result.issues
+    match = Match()
+    try:
+        match.change_player(Side.BLACK, result.bots[0])
+        assert not await_search(match, Side.BLACK)
+        assert match.ready(Side.BLACK)
+    finally:
+        match.close()
+
+
+@pytest.mark.parametrize("definition", ["def search():", "async def search(request):"])
+def test_bad_search_signature_does_not_reserve_id(tmp_path, definition):
+    broken = GOOD.replace("def search(request):", definition).replace("External test fixture", "Invalid search")
+    plugin(tmp_path, "a_bad.py", broken)
+    plugin(tmp_path, "b_good.py", GOOD)
+    result = discover(tmp_path)
+    assert [bot.name for bot in result.bots] == ["External test fixture"]
+    assert len(result.issues) == 1 and "a_bad.py" in result.issues[0] and "search" in result.issues[0]
+
+
+@pytest.mark.parametrize("finished", [0.030, 0.045])
+def test_worker_timeout_uses_remaining_time(monkeypatch, finished):
+    elapsed = 0.0
+    timeout = 0.040
+
+    class Cancellation:
+        def is_set(self):
+            return False
+
+        def wait(self, interval):
+            nonlocal elapsed
+            elapsed += interval
+
+    class Worker:
+        def poll(self):
+            return 0 if elapsed >= finished else None
+
+        def wait(self, timeout):
+            nonlocal elapsed
+            if finished > elapsed + timeout:
+                elapsed += timeout
+                raise bot_plugins.subprocess.TimeoutExpired("test worker", timeout)
+            elapsed = finished
+            return 0
+
+    request = {"id": "task", "side": "black", "turn": 1}
+    monkeypatch.setattr(bot_plugins, "monotonic", lambda: elapsed)
+    monkeypatch.setattr(bot_plugins, "_spawn", lambda _: Worker())
+    monkeypatch.setattr(bot_plugins, "read_message", lambda _: request | {"status": "ok", "result": []})
+    if finished <= timeout:
+        assert bot_plugins._exchange(request, Cancellation(), timeout) == []
+    else:
+        with pytest.raises(BotProcessError, match="timed out"):
+            bot_plugins._exchange(request, Cancellation(), timeout)
+
+
 @pytest.mark.parametrize("body", [
     "import os; os._exit(17)",
     'raise RuntimeError("secret comparison e2-e4 should not appear")',
@@ -170,17 +234,20 @@ def test_hard_timeout_for_uncooperative_bot_then_repeat(tmp_path, monkeypatch, c
 def test_invalidating_tasks_reaps_process_and_discards_result(tmp_path, monkeypatch, change):
     code = GOOD.replace("    observation =",
                         '    from pathlib import Path\n'
-                        '    Path(__file__).with_suffix(".started").touch()\n'
-                        '    request.cancelled.wait(5)\n'
-                        '    Path(__file__).with_suffix(".cancelled").touch()\n'
+                        '    from sys import argv\n'
+                        '    marker = Path(__file__).with_name(Path(argv[1]).name)\n'
+                        '    marker.with_suffix(".started").touch()\n'
+                        '    if request.cancelled.wait(8):\n'
+                        '        marker.with_suffix(".cancelled").touch()\n'
                         '    observation =')
     plugin(tmp_path, "wait.py", code)
     started = []
     spawn = bot_plugins._spawn
 
-    def monitor(*args):
-        started.append(spawn(*args))
-        return started[-1]
+    def monitor(directory):
+        process = spawn(directory)
+        started.append((directory, process))
+        return process
 
     monkeypatch.setattr(bot_plugins, "_spawn", monitor)
     bot, = discover(tmp_path).bots
@@ -191,48 +258,62 @@ def test_invalidating_tasks_reaps_process_and_discards_result(tmp_path, monkeypa
         match.settle()
         match.change_player(Side.BLACK, bot)
         deadline = monotonic() + 5
-        marker = tmp_path / "wait.started"
-        while not marker.exists() and monotonic() < deadline:
+        while not tuple(tmp_path.glob("*.started")) and monotonic() < deadline:
             sleep(0.01)
-        assert marker.exists()
+        marker, = tmp_path.glob("*.started")
+        old_process, = (process for directory, process in started if directory.name == marker.stem)
         if change == "replace":
             match.replace(match.replay)
         elif change == "switch":
             match.change_player(Side.BLACK, None)
         else:
             getattr(match, change)()
-        match.close()
-        marker = tmp_path / "wait.cancelled"
-        while not marker.exists() and monotonic() < deadline:
+        deadline = monotonic() + 5
+        cancelled = marker.with_suffix(".cancelled")
+        while (not cancelled.exists() or old_process.poll() is None) and monotonic() < deadline:
             sleep(0.01)
-        assert marker.exists()
-        while any(process.poll() is None for process in started) and monotonic() < deadline:
-            sleep(0.01)
-        assert all(process.poll() is not None for process in started)
+        assert cancelled.exists() and old_process.poll() is not None
         assert not match.poll() and not match.ready(Side.BLACK)
+        if change in ("replace", "new", "takeback"):
+            assert match.thinking(Side.BLACK)
+        else:
+            assert not match.thinking(Side.BLACK)
     finally:
         match.close()
+    deadline = monotonic() + 5
+    while any(process.poll() is None for _, process in started) and monotonic() < deadline:
+        sleep(0.01)
+    assert all(process.poll() is not None for _, process in started)
 
 
-def test_worker_reply_identity_and_status_are_verified(tmp_path, monkeypatch):
+@pytest.mark.parametrize(("bad_reply", "error"), [
+    ({"id": "previous"}, "does not match"),
+    ({"side": "BLACK"}, "does not match"),
+    ({"turn": 2}, "does not match"),
+    ({"turn": True}, "does not match"),
+    ({"status": "partial"}, "Invalid Bot worker response status"),
+    ({"status": "error", "result": []}, "Invalid Bot worker response status"),
+])
+def test_worker_reply_identity_and_status_are_verified(tmp_path, monkeypatch, bad_reply, error):
     program = """
+import json
 import sys
 from pathlib import Path
 from game_app.bot_protocol import read_message, write_message
 directory = Path(sys.argv[1])
 data = read_message(directory / "request.json")
-write_message(directory / "response.json",
-              {"id": "previous", "side": data["side"], "turn": data["turn"], "status": "ok", "result": []})
+reply = {key: data[key] for key in ("id", "side", "turn")} | {"status": "ok", "result": []}
+write_message(directory / "response.json", reply | json.loads(sys.argv[2]))
 """
 
     def bad_worker(directory):
-        return bot_plugins.subprocess.Popen([sys.executable, "-B", "-c", program, str(directory)])
+        return bot_plugins.subprocess.Popen([sys.executable, "-B", "-c", program, str(directory), json.dumps(bad_reply)])
 
     monkeypatch.setattr(bot_plugins, "_spawn", bad_worker)
     match = Match()
     try:
         request = SearchRequest(get_observation(match.live, Side.WHITE), None, None, Event())
-        with pytest.raises(BotProcessError, match="does not match"):
+        with pytest.raises(BotProcessError, match=error):
             bot_plugins._exchange(bot_plugins._request(tmp_path / "plugin.py", "a", "fixture", request), Event(), 3)
     finally:
         match.close()

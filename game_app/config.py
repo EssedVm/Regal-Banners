@@ -12,11 +12,12 @@ import tomlkit
 from tomlkit.exceptions import TOMLKitError
 from tomlkit.toml_document import TOMLDocument
 
-from ._config_files import configuration_lock, publish_new, replace_retaining
+from ._config_files import configuration_lock, publish_new, replace_retaining, replace_windows
 from .paths import APP_NAME, BOT_DIRECTORY, SAVES_DIRECTORY
 
 CONFIG_VERSION = 1
 ConfigValue = str | bool | int | float
+_WINDOWS_REPLACEMENT = os.name == "nt"
 
 
 class ConfigError(ValueError):
@@ -62,7 +63,7 @@ class Setting:
 SETTINGS = MappingProxyType({
     "save.directory": Setting("path", SAVES_DIRECTORY, "Default folder for new saves."),
     "load.directory": Setting("path", SAVES_DIRECTORY, "Initial folder for the load dialog."),
-    "bot.directory": Setting("path", BOT_DIRECTORY, "Folder reserved for external Bot files."),
+    "bot.directory": Setting("path", BOT_DIRECTORY, "Folder for external Bot files. Changes take effect after restart."),
     "animation.enabled": Setting("boolean", True, "Play move and history animations."),
     "animation.stepped": Setting("boolean", True, "Show each resolution phase in sequence."),
     "animation.speed": Setting("finite positive number", 1.0, "Playback speed multiplier. Must be greater than zero."),
@@ -249,6 +250,19 @@ class Config:
                 except FileExistsError:
                     self._conflict()
                 return
+            if _WINDOWS_REPLACEMENT:
+                try:
+                    replaced = replace_windows(temporary, self.file, expected)
+                except FileNotFoundError:
+                    self._conflict()
+                except OSError as error:
+                    if getattr(error, "winerror", None) in (32, 33):
+                        raise ConfigError(f"{self.file}: Configuration is in use. Finish editing and run config reload.") from error
+                    raise
+                if not replaced:
+                    self._conflict()
+                temporary = None
+                return
             try:
                 previous = replace_retaining(temporary, self.file)
             except FileNotFoundError:
@@ -256,9 +270,8 @@ class Config:
             temporary = None
             try:
                 unchanged = not previous.is_symlink() and previous.is_file() and previous.read_bytes() == expected
-            except OSError as error:
-                raise ConfigError(f'{self.file}: Could not check the replaced configuration. '
-                                  f'Configuration retained at "{previous}". {error}') from error
+            except OSError:
+                self._restore_conflict(previous, data)
             if unchanged:
                 try:
                     previous.unlink()

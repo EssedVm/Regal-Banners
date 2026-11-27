@@ -4,6 +4,7 @@ import hashlib
 import sys
 from collections.abc import Sequence
 from importlib.util import module_from_spec, spec_from_file_location
+from inspect import isasyncgenfunction, iscoroutinefunction, signature
 from pathlib import Path
 from threading import Event, Thread
 from time import sleep
@@ -20,6 +21,21 @@ from .bot_protocol import (
 
 class _PluginFailure(Exception):
     pass
+
+
+def _check_search(bot: Bot) -> None:
+    search = bot.search
+    for callable_ in (search, search.__call__):
+        if iscoroutinefunction(callable_) or isasyncgenfunction(callable_):
+            raise _PluginFailure("search_interface")
+    try:
+        parameters = signature(search)
+    except (TypeError, ValueError):
+        return  # Some native callables have no inspectable signature.
+    try:
+        parameters.bind(None)
+    except TypeError as error:
+        raise _PluginFailure("search_interface") from error
 
 
 def _load(path: Path, digest: str) -> Bot:
@@ -46,10 +62,13 @@ def _load(path: Path, digest: str) -> Bot:
             raise ValueError
         bot = module.create_bot()
         BotRegistry().register(bot)
+        if not bot.name.isprintable():
+            raise ValueError
     except ModuleNotFoundError as error:
         raise _PluginFailure("dependency") from error
     except BaseException as error:
         raise _PluginFailure("factory") from error
+    _check_search(bot)
     return bot
 
 
