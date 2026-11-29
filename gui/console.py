@@ -76,6 +76,7 @@ class CommandSpec:
 
 
 COMMANDS = {
+    "exit": CommandSpec("exit", "exit", "Exit Regal Banners.", "Requires confirmation.", "exit"),
     "new": CommandSpec("new", "new [standard|current]", "Start a new game.",
                        "Defaults to standard. Current restarts from the displayed position. Requires confirmation.", "new current"),
     "view": CommandSpec("view", "view <turn|first|last|live>", "Choose a recorded position or return to live play.",
@@ -131,9 +132,11 @@ class Line:
 
 
 class Console:
-    def __init__(self, controller: Controller, choose: Callable[[str, str], Path | None]) -> None:
+    def __init__(self, controller: Controller, choose: Callable[[str, str], Path | None],
+                 exit_confirmed: Callable[[], str] | None = None) -> None:
         self.app = controller
         self.choose = choose
+        self.exit_confirmed = exit_confirmed
         self._logs = {audience: deque() for audience in (None, *Side)}
         self._sequence = 0
         controller.notify = self.write
@@ -241,6 +244,13 @@ class Console:
         name = self._options(args, *COMMANDS)
         spec = COMMANDS[name]
         return f"Usage: {spec.usage}\n{spec.description} {spec.details}\nExample: {spec.example}"
+
+    def exit(self, args: list[str]) -> None:
+        if args:
+            raise UsageError
+        if self.exit_confirmed is None:
+            raise MatchError("No application window is attached.")
+        self.app.request("Exit Regal Banners?", self.exit_confirmed)
 
     def new(self, args: list[str]) -> None:
         mode = self._options(args, "standard", "current")

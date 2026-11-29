@@ -34,13 +34,13 @@ def test_batch_damage_departure_and_flag_return_are_reversible():
         assert axis.sample(axis.duration, reverse=True).shown == before
         assert all(not isinstance(view, GameState)
                    for segment in axis.segments for view in (segment.before, segment.after))
-        rays = next(segment for segment in axis.segments if segment.extending)
+        rays = next(segment for segment in axis.segments if segment.rays)
         assert {ray.origin for ray in rays.rays} == {"c4", "e4"}
         assert rays.before.pieces[victim.piece_id].hp == 4
         removal = next(segment for segment in axis.segments if segment.immediate_damage)
         assert removal.after.pieces[victim.piece_id].position is None
         assert victim.piece_id not in removal.after.carriers
-        assert removal.after.ground_flags == {"d5"}
+        assert removal.after.ground_flags == ({"d5"} if stepped else after.ground_flags)
         assert after.ground_flags == {"c4", "d5"}
         assert turn.after.flags[1].position == "c4"
     record = [line.text for line in notation(turn)]
@@ -65,7 +65,7 @@ def test_ray_uses_engine_blocker_and_en_passant_intent():
     assert "impact at d5" in turn_log(attacked)
 
 
-def test_whole_turn_composes_independent_moves_and_preserves_path_dependencies():
+def test_whole_turn_composes_independent_moves_including_overlapping_paths():
     def movement_segments(timeline):
         return [segment for segment in timeline.segments
                 if segment.before.board.keys() != segment.after.board.keys()]
@@ -84,7 +84,7 @@ def test_whole_turn_composes_independent_moves_and_preserves_path_dependencies()
     dependent = Turn(initial, resolve_turn(initial, (
         order(initial, "e3", Action.MOVE, "d3"), order(initial, "e1", Action.MOVE, "e4"),
     ), ()))
-    assert len(movement_segments(timeline_for_turn(dependent, stepped=False))) == 2
+    assert len(movement_segments(timeline_for_turn(dependent, stepped=False))) == 1
     assert "e4" in dependent.after.board
 
 
@@ -164,3 +164,33 @@ def test_animation_modes_and_cancellation_never_change_results(tmp_path):
         finally:
             app.close()
     assert final[0] == final[1] == final[2]
+
+
+def test_four_orders_in_one_animation_even_with_shared_paths():
+    start = new_game()
+    pieces = dict(start.pieces)
+    for origin, target in (("g1", "f3"), ("d2", "d4")):
+        piece = start.board[origin]
+        pieces[piece.piece_id] = replace(piece, position=target)
+    start = replace(start, pieces=pieces)
+    moves = (("f3", "h4"), ("e2", "e4"), ("c1", "g5"), ("d1", "d3"))
+    turn = Turn(start, resolve_turn(start, [order(start, a, Action.MOVE, b) for a, b in moves], []))
+    axis = timeline_for_turn(turn, stepped=False)
+    moving, = [segment for segment in axis.segments if segment.before.pieces != segment.after.pieces]
+    assert {mark.origin for mark in moving.fading} == {a for a, _ in moves}
+    assert all(moving.after.board[b].piece_id == start.board[a].piece_id for a, b in moves)
+    stepped = timeline_for_turn(turn, stepped=True)
+    assert sum(segment.before.pieces != segment.after.pieces for segment in stepped.segments) == 4
+
+
+def test_all_attack_orders_hidden_whenever_a_ray_is_visible():
+    start = replace(new_game(), turn=2)
+    orders = [order(start, square, Action.ATTACK, target) for square, target in (("b1", "c3"), ("c1", "c5"))]
+    turn = Turn(start, resolve_turn(start, orders, []))
+    for stepped in (False, True):
+        axis = timeline_for_turn(turn, stepped=stepped)
+        assert len(axis.segments[0].marks) == 2
+        attacks = [s for s in axis.segments if s.rays]
+        assert attacks
+        assert all(m.action is not Action.ATTACK for s in attacks for m in (*s.marks, *s.fading))
+    assert len(history_marks(turn)) == 2

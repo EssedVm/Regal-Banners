@@ -8,7 +8,7 @@ from .models import (
     ValidationCode, ValidationIssue, ValidationResult,
 )
 from .rules import (
-    BOARD_SQUARES, CASTLE_PRIORITY, COMMAND_LIMIT, DEPLOY_PRIORITY, KING_ABSENT_LIMIT,
+    BOARD_SQUARES, CASTLE_PRIORITY, DEPLOY_PRIORITY,
     PAWN_SWAP_PRIORITY, PIECE_STATS, PROMOTION_TYPES, SQUARES, attack_geometry, back_rank,
     between, deployment_available, deployment_squares, displacement, forward, in_home,
     move_geometry,
@@ -44,7 +44,7 @@ def get_command_limit(state: GameState, side: Side) -> int:
     king = king_for(state, side)
     if state.terminal:
         return 0
-    return COMMAND_LIMIT if king.on_board else KING_ABSENT_LIMIT
+    return state.rules.max_commands - (0 if king.on_board else state.rules.king_absent_penalty)
 
 
 def get_required_deployment(state: GameState, side: Side) -> Command | None:
@@ -176,6 +176,9 @@ def _check_command(
     elif action is Action.ATTACK:
         if carrying and piece.current_type not in (PieceType.KING, PieceType.PAWN):
             return invalid(ValidationCode.CARRIER_CANNOT_ATTACK, "Only a king or ordinary pawn may attack with a flag.")
+        occupant = board.occupied.get(target)
+        if occupant is not None and occupant.owner is side:
+            return invalid(ValidationCode.INVALID_TARGET, "A friendly piece occupies the attack target.")
         if not attack_geometry(piece, origin, target):
             return invalid(ValidationCode.INVALID_TARGET, f"{origin} to {target} is not a valid attack shape.")
     else:

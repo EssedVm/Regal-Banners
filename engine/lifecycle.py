@@ -3,16 +3,16 @@
 from dataclasses import replace
 
 from .models import FlagStatus, GameResult, GameState, Piece, PieceType, SideTotals, Square
-from .rules import DEFAULT_PROMOTION, DEPLOY_DELAY, MAX_DEATHS, MAX_TURNS, PIECE_STATS, PROMOTION_HEAL
+from .rules import DEFAULT_PROMOTION, MAX_DEATHS, MAX_TURNS, PIECE_STATS, PROMOTION_HEAL
 
 
 def moved_piece(piece: Piece, target: Square) -> Piece:
     return replace(piece, position=target, has_moved_since_deploy=True, castling_right=False)
 
 
-def removed_piece(piece: Piece, turn: int) -> Piece:
+def removed_piece(piece: Piece, available_turn: int) -> Piece:
     return replace(piece, position=None, hp=0, current_type=piece.base_type,
-                   max_hp=PIECE_STATS[piece.base_type].hp, available_turn=turn + DEPLOY_DELAY,
+                   max_hp=PIECE_STATS[piece.base_type].hp, available_turn=available_turn,
                    castling_right=False, pawn_double_bonus_turn=None)
 
 

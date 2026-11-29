@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from dataclasses import replace
 
 from .models import Flag, FlagStatus, Piece, Square
-from .rules import CENTER_SQUARES, FIRST_FLAG_TURN, FLAG_LIMIT, FLAG_REFRESH_INTERVAL, SECONDARY_CENTER
+from .rules import FIRST_FLAG_TURN, FLAG_GROUPS, FLAG_REFRESH_INTERVAL, GROUP_FOR_SQUARE
 
 
 def ground_flags(flags: Mapping[int, Flag]) -> dict[Square, Flag]:
@@ -51,11 +51,20 @@ def spawned_flags(turn: int, next_flag_id: int, flags: Mapping[int, Flag],
                   pieces: Mapping[int, Piece]) -> tuple[Flag, ...]:
     if turn < FIRST_FLAG_TURN or (turn - FIRST_FLAG_TURN) % FLAG_REFRESH_INTERVAL:
         return ()
-    reserved = {flag.spawn_square for flag in flags.values() if flag.status is not FlagStatus.SCORED}
-    blocked = blocked_flag_squares(flags, pieces) | reserved
-    eligible = (square for square in CENTER_SQUARES if square not in blocked
-                and (turn != FIRST_FLAG_TURN or square in SECONDARY_CENTER))
-    return tuple(
-        Flag(next_flag_id + offset, square, FlagStatus.GROUND, square)
-        for offset, square in enumerate(eligible) if offset < FLAG_LIMIT - len(reserved)
-    )
+    latest: dict[tuple[Square, Square], Flag] = {}
+    for flag in flags.values():
+        group = GROUP_FOR_SQUARE[flag.spawn_square]
+        if group not in latest or flag.flag_id > latest[group].flag_id:
+            latest[group] = flag
+    blocked = blocked_flag_squares(flags, pieces)
+    eligible = []
+    for group in FLAG_GROUPS:
+        previous = latest.get(group)
+        if previous is not None and previous.status is not FlagStatus.SCORED:
+            continue
+        secondary, primary = group
+        square = primary if previous is not None and previous.spawn_square == secondary else secondary
+        if square not in blocked:
+            eligible.append(square)
+    return tuple(Flag(next_flag_id + i, square, FlagStatus.GROUND, square)
+                 for i, square in enumerate(sorted(eligible)))

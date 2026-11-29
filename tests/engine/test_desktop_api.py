@@ -8,8 +8,8 @@ from engine import (
 )
 from engine.models import EventType
 from engine.serialization import (
-    ReplayMismatchError, new_replay, record_turn, replay_from_dict, replay_game, replay_to_dict,
-    state_from_dict, state_to_dict, verify_replay,
+    DataFormatError, new_replay, record_turn, replay_from_dict, replay_game, replay_to_dict,
+    state_from_dict, state_to_dict,
 )
 
 
@@ -38,15 +38,15 @@ def test_restart_preserves_first_flag_attempt_and_period():
         if new_flags := [event.target for event in after.events if event.kind is EventType.FLAG_SPAWNED]:
             spawned.append((start.turn, new_flags))
         start = after.state
-    assert spawned == [(4, ["c4", "c5", "f4", "f5"]), (12, ["d4", "d5", "e4", "e5"])]
+    assert spawned == [(4, ["c4", "c5", "f4", "f5"])]
 
 
 def test_restart_after_score_migrates_clocks_and_retains_compatible_replay(order, piece_id):
     by_turn = {
         1: (order("c2", Action.MOVE, "c4"),), 12: (order("c2", Action.PICK_FLAG),),
         13: (order("c2", Action.MOVE, "c3"),), 15: (order("c2", Action.MOVE, "c2"),),
-        17: (order("c2", Action.MOVE, "c4"),), 20: (order("c2", Action.PICK_FLAG),),
-        21: (order("c2", Action.MOVE, "c3"),), 23: (order("c2", Action.MOVE, "c2"),),
+        17: (order("d2", Action.MOVE, "d4"),), 20: (order("d2", Action.PICK_FLAG),),
+        21: (order("d2", Action.MOVE, "d3"),), 23: (order("d2", Action.MOVE, "d2"),),
         25: (order("e2", Action.MOVE, "e4"),),
     }
     state = new_game()
@@ -84,34 +84,12 @@ def test_restart_terminal_snapshot_uses_next_turn():
     assert state_from_dict(state_to_dict(restarted)) == restarted
 
 
-def legacy(data):
-    groups = [data, data["initial_state"], data["final_state"]]
-    for item in groups:
-        item.update(version=1, rules_version="1.1")
-        item.pop("flag_clock_offset", None)
-        item.pop("inherited_king_points", None)
-    for turn in data["turns"]:
-        for event in turn["events"]:
-            event.pop("impact_square")
-            event.pop("target_occupant_id")
-    return data
-
-
-def test_legacy_replay_checks_results_before_upgrading_event_metadata(order, piece_id):
-    replay, _ = record_turn(new_replay(), (), ())
-    replay, result = record_turn(replay, (order("c1", Action.ATTACK, "c5"),), ())
-    attack = next(event for event in result.events if event.kind is EventType.ATTACK)
-    assert attack.target == "c5" and attack.impact_square == "c2" and attack.target_occupant_id == piece_id("c2")
-    doc = legacy(replay_to_dict(replay))
-    converted = replay_from_dict(doc)
-    assert converted == replay
-    assert verify_replay(converted)[1] == result
-    assert state_from_dict(doc["final_state"]) == result.state
-
-    first_turn = doc["turns"][0]
-    first_turn["white_commands"] = [
-        {"piece_id": piece_id("b1"), "action": "MOVE", "target": "c3"},
-        {"piece_id": piece_id("c2"), "action": "MOVE", "target": "c3"},
-    ]
-    with pytest.raises(ReplayMismatchError, match="Invalid commands at turn 1"):
-        replay_from_dict(doc)
+@pytest.mark.parametrize(("version", "rules"), [(1, "1.1"), (2, "1.2")])
+def test_reject_pre_grouped_flag_recordings(version, rules):
+    document = replay_to_dict(new_replay())
+    for item in (document, document["initial_state"], document["final_state"]):
+        item.update(version=version, rules_version=rules)
+    with pytest.raises(DataFormatError, match="Unsupported replay.version"):
+        replay_from_dict(document)
+    with pytest.raises(DataFormatError, match="Unsupported state.version"):
+        state_from_dict(document["final_state"])

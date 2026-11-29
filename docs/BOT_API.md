@@ -48,7 +48,7 @@ def create_bot() -> Bot:
 | 任务 | 接口及语义 |
 | --- | --- |
 | 取得候选 | `get_legal_commands(state, side)` 和 `get_piece_legal_commands(state, piece_id)` 查询单条结构合法的候选。对路径、目标或拾旗的尝试可能在结算时失败。用 `get_command_placements(state, command)` 查合法移动类或部署命令的预定落点，也涵盖易位和士兵换位的第二枚棋子。 |
-| 取得约束 | `get_observation(state, side)` 创建观察。`get_command_limit` 与 `get_required_deployment` 可分别读取该观察的两项约束。`get_piece_stats(piece_type)` 给出棋种的基础耐久、伤害和优先级。 |
+| 取得约束 | `get_observation(state, side)` 创建观察。`state.rules` 提供本局的复活时间、最大命令数和国王离场惩罚。`get_command_limit` 与 `get_required_deployment` 可分别读取该观察的两项约束。`get_piece_stats(piece_type)` 给出棋种的基础耐久、伤害和优先级。 |
 | 组合提交 | `validate_draft(state, side, commands)` 可在组装中间步骤暂时缺少强制部署。`validate_commands(state, side, commands)` 检查完整集合，包括限额、重复参与、本方重复落点和强制部署。查看返回值的 `valid` 和 `issues`。 |
 | 模拟双方回合 | `resolve_turn(state, white_commands, black_commands)` 按固定的白、黑参数顺序接收两份完整提交。模拟时由 Bot 自选对手假设。校验失败抛出 `InvalidCommandsError`，成功返回 `TurnResult(state, events, command_results)`。原快照可继续用于其他分支。`get_game_result(state)` 可查询结局。 |
 

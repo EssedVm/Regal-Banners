@@ -236,20 +236,15 @@ def test_friendly_occupation_candidates_are_counted_after_attacks(position, orde
         assert failures == [F.PIECE_REMOVED]
 
 
-@pytest.mark.parametrize("extra_black_attacker", [False, True])
-def test_occupation_contests_between_opponents(position, order, extra_black_attacker):
-    locations = {"e2": "e2", "a8": "a3", "e1": "f3", "d7": "d4", "f7": "f4"}
+def test_en_passant_cannot_target_friendly_piece_even_if_it_will_die(position, order):
+    locations = {"e2": "e2", "a8": "a3", "e1": "f3", "d7": "d4"}
     state = position(21, locations, hp={"e2": 2})
     state = resolve_turn(state, [order("e2", A.MOVE, "e4")], [order("a8", A.MOVE, "e3")]).state
-    black = [order("d7", A.ATTACK, "e3")]
-    if extra_black_attacker:
-        black.append(order("f7", A.ATTACK, "e3"))
-    result = resolve_turn(state, [order("e1", A.ATTACK, "e3")], black)
-    assert all(item.success for item in result.command_results)
-    assert result.state.board["e3"].initial_square == "e1" and "e4" not in result.state.board
-    failures = [event.reason for event in result.events if event.kind is E.OCCUPATION_FAILED]
-    expected = [F.MULTIPLE_FRIENDLY_CANDIDATES] * 2 if extra_black_attacker else [F.OCCUPATION_OUTRANKED]
-    assert failures == expected
+    command = order("d7", A.ATTACK, "e3")
+    assert validate_commands(state, S.BLACK, [command]).issues[0].code is V.INVALID_TARGET
+    assert command not in get_piece_legal_commands(state, command.piece_id)
+    result = resolve_turn(state, [order("e1", A.ATTACK, "e3")], [])
+    assert result.state.board["e3"].initial_square == "e1" and result.state.board["e4"].hp == 2
 
 
 def test_delivery_double_bonus_only_last_until_next_movement_and_opens_window(position, order, piece_id):

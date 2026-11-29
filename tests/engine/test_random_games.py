@@ -7,7 +7,7 @@ from engine import (
     Action, EventType, FlagStatus, InvalidCommandsError, Side, SideTotals, get_command_limit,
     get_legal_commands, get_required_deployment, new_game, resolve_turn, validate_commands,
 )
-from engine.rules import between
+from engine.rules import GROUP_FOR_SQUARE, between
 from engine.serialization import command_to_dict, new_replay, record_turn, replay_game, state_from_dict, state_to_dict
 
 
@@ -57,7 +57,7 @@ def check_invariants(before, result):
         else:
             assert piece.hp == 0 and piece.available_turn is not None and not piece.promoted
     active = [flag for flag in after.flags.values() if flag.status is not FlagStatus.SCORED]
-    assert len({flag.spawn_square for flag in active}) == len(active) <= 8
+    assert len({GROUP_FOR_SQUARE[flag.spawn_square] for flag in active}) == len(active) <= 4
     ground = [flag.position for flag in active if flag.status is FlagStatus.GROUND]
     assert None not in ground and len(set(ground)) == len(ground)
     carried = [flag for flag in active if flag.status is FlagStatus.CARRIED]

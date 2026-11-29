@@ -64,7 +64,7 @@ def test_deployed_piece_prevents_end_of_turn_occupation(position, order):
     assert [event.reason for event in result.events if event.kind is E.OCCUPATION_FAILED] == [F.TARGET_OCCUPIED]
 
 
-@pytest.mark.parametrize(("occupant", "reason"), [(None, F.NO_ENEMY_TARGET), ("e5", F.NO_ENEMY_TARGET), ("e4", F.PATH_BLOCKED)])
+@pytest.mark.parametrize(("occupant", "reason"), [(None, F.NO_ENEMY_TARGET), ("e4", F.PATH_BLOCKED)])
 def test_attack_path_and_misses(position, order, occupant, reason):
     locations = {"d1": "e3"}
     if occupant is not None:

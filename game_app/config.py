@@ -3,7 +3,7 @@
 import math
 import os
 from collections.abc import MutableMapping
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from types import MappingProxyType
@@ -11,6 +11,8 @@ from types import MappingProxyType
 import tomlkit
 from tomlkit.exceptions import TOMLKitError
 from tomlkit.toml_document import TOMLDocument
+
+from engine import RuleSettings
 
 from ._config_files import configuration_lock, publish_new, replace_retaining, replace_windows
 from .paths import APP_NAME, BOT_DIRECTORY, SAVES_DIRECTORY
@@ -43,10 +45,10 @@ class Setting:
                     return value
                 if text and isinstance(value, str) and value.lower() in ("true", "false"):
                     return value.lower() == "true"
-            if self.kind == "positive integer":
+            if self.kind in ("positive integer", "nonnegative integer"):
                 if text:
                     value = int(value)
-                if type(value) is int and value > 0:
+                if type(value) is int and value >= (1 if self.kind == "positive integer" else 0):
                     return value
             if self.kind == "finite positive number":
                 if text:
@@ -60,7 +62,16 @@ class Setting:
         raise ConfigError(f"{key} must be {detail}.")
 
 
+DEFAULT_RULES = RuleSettings()
 SETTINGS = MappingProxyType({
+    "rules.king_respawn_turns": Setting("positive integer", DEFAULT_RULES.king_respawn_turns,
+                                       "Turns before a defeated king may deploy."),
+    "rules.piece_respawn_turns": Setting("positive integer", DEFAULT_RULES.piece_respawn_turns,
+                                        "Turns before another defeated piece may deploy."),
+    "rules.max_commands": Setting("positive integer", DEFAULT_RULES.max_commands,
+                                  "Orders per side when its king is on the board."),
+    "rules.king_absent_penalty": Setting("nonnegative integer", DEFAULT_RULES.king_absent_penalty,
+                                        "Orders lost while the king is absent. Must be below max_commands."),
     "save.directory": Setting("path", SAVES_DIRECTORY, "Default folder for new saves."),
     "load.directory": Setting("path", SAVES_DIRECTORY, "Initial folder for the load dialog."),
     "bot.directory": Setting("path", BOT_DIRECTORY, "Folder for external Bot files. Changes take effect after restart."),
@@ -109,6 +120,14 @@ class Config:
         self._setting(key)
         return self._values[key]
 
+    @staticmethod
+    def _rules(values: dict[str, ConfigValue]) -> RuleSettings:
+        return RuleSettings(**{field.name: values[f"rules.{field.name}"] for field in fields(RuleSettings)})
+
+    @property
+    def rules(self) -> RuleSettings:
+        return self._rules(self._values)
+
     def directory(self, operation: str) -> Path:
         directory = Path(self.get(f"{operation}.directory")).expanduser()
         return directory if directory.is_absolute() else self.file.parent / directory
@@ -145,7 +164,8 @@ class Config:
                 for name, value in entries.items():
                     key = f"{section}.{name}"
                     values[key] = self._setting(key).parse(key, value)
-        except ConfigError as error:
+            self._rules(values)
+        except ValueError as error:
             raise ConfigError(f"{self.file}: {error}") from error
         return values, legacy
 

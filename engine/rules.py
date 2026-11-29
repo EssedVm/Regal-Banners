@@ -18,17 +18,15 @@ PROMOTION_TYPES = (DEFAULT_PROMOTION, PieceType.ROOK, PieceType.BISHOP, PieceTyp
 PROMOTION_HEAL = 3
 MAX_TURNS = 100
 MAX_DEATHS = 64
-DEPLOY_DELAY = 10
-COMMAND_LIMIT = 8
-KING_ABSENT_LIMIT = 4
 DEPLOY_PRIORITY = -2
 CASTLE_PRIORITY = 2
 PAWN_SWAP_PRIORITY = 1
-CENTER_SQUARES = ("c4", "c5", "d4", "d5", "e4", "e5", "f4", "f5")
-SECONDARY_CENTER = frozenset(("c4", "c5", "f4", "f5"))
+# Each pair starts with the secondary square, the first birthplace for its group.
+FLAG_GROUPS = (("c4", "d4"), ("f4", "e4"), ("c5", "d5"), ("f5", "e5"))
+GROUP_FOR_SQUARE = MappingProxyType({square: pair for pair in FLAG_GROUPS for square in pair})
 FIRST_FLAG_TURN = 10
 FLAG_REFRESH_INTERVAL = 8
-FLAG_LIMIT = len(CENTER_SQUARES)
+FLAG_LIMIT = len(FLAG_GROUPS)
 SCORE_PER_FLAG = 1
 SCORE_PER_KING = 1
 
@@ -99,7 +97,7 @@ def move_geometry(piece: Piece, origin: Square, target: Square, carrying: bool, 
             return True
         initial_double = origin[1] == pawn_rank(piece.owner) and not piece.has_moved_since_deploy
         return dy == 2 * step and (initial_double or piece.pawn_double_bonus_turn == turn)
-    if carrying and max(abs(dx), abs(dy)) > 2:
+    if carrying and piece.current_type is not PieceType.KNIGHT and max(abs(dx), abs(dy)) > 1:
         return False
     return geometry(piece.current_type, dx, dy)
 

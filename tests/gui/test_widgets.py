@@ -11,7 +11,7 @@ if sys.platform.startswith("linux") and not (os.getenv("DISPLAY") or os.getenv("
 
 from PySide6.QtCore import QPoint, QPointF, Qt, QTimer
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QMessageBox
 
 from engine import Action, Flag, FlagStatus, PieceType, Side, SideTotals, new_game
 from game_app.config import Config
@@ -38,6 +38,7 @@ def window(qt, tmp_path):
     main.show()
     qt.processEvents()
     yield main
+    main._exit_approved = True
     main.close()
     qt.processEvents()
 
@@ -68,10 +69,11 @@ def test_first_window_uses_initialized_configuration(qt, tmp_path, monkeypatch):
     data = tmp_path / "Game Data"
     data.mkdir()
     source = data / "config.toml"
-    source.write_text('config_version = 1\n[board]\norientation = "black"\n', encoding="utf-8")
+    source.write_text('config_version = 1\n[board]\norientation = "black"\n[rules]\nking_respawn_turns = 3\n', encoding="utf-8")
     observed = {}
 
     def create_window(controller):
+        assert controller.match.live.rules.king_respawn_turns == 3
         assert controller.config.get("board.orientation") == "black"
         assert all((data / name).is_dir() for name in ("bot", "saves", "logs"))
         window = Window(controller)
@@ -79,6 +81,7 @@ def test_first_window_uses_initialized_configuration(qt, tmp_path, monkeypatch):
         def inspect_first_window():
             observed["orientation"] = window.board.geometry_for_board().coordinate(0, 0)
             observed["assets"] = len(window.art.renderers)
+            window._exit_approved = True
             window.close()
 
         QTimer.singleShot(0, inspect_first_window)
@@ -119,6 +122,7 @@ def test_real_gui_discovers_selects_and_runs_an_external_bot(qt, tmp_path, monke
         def check_window():
             nonlocal stage
             if monotonic() >= deadline:
+                window._exit_approved = True
                 window.close()
                 return
             match = controller.match
@@ -133,6 +137,7 @@ def test_real_gui_discovers_selects_and_runs_an_external_bot(qt, tmp_path, monke
                 stage = 1
             if stage == 1 and match.live.turn == 2:
                 observed.append(match.live.board["e5"].owner is Side.BLACK)
+                window._exit_approved = True
                 window.close()
 
         wait.timeout.connect(check_window)
@@ -185,7 +190,8 @@ def test_click_drag_toggle_privacy_and_record_navigation(window, monkeypatch):
     rect = window.record.visualItemRect(window.record.item(0))
     QTest.mouseClick(window.record.viewport(), LEFT, pos=rect.center())
     assert match.cursor == 1 and window.prompt.text() == "view>"
-    command(window, "view live")
+    QTest.mouseClick(window.record.viewport(), LEFT, pos=rect.center())
+    assert match.cursor is None
     assert match.editor is Side.WHITE and window.record.currentRow() == -1
 
 
@@ -247,7 +253,7 @@ def test_pickup_by_click_and_drag_and_esc_confirmation(window):
     piece = state.board["d2"]
     pieces = dict(state.pieces)
     pieces[piece.piece_id] = replace(piece, position="d4")
-    flag = Flag(1, "d4", FlagStatus.GROUND, "d4")
+    flag = Flag(1, "c4", FlagStatus.GROUND, "d4")
     window.app.match.new(replace(state, turn=20, pieces=pieces, flags={1: flag}, next_flag_id=2))
     window.refresh()
     click(window, "d4")
@@ -324,3 +330,59 @@ def test_full_local_game_scores_finishes_and_undoes(window):
     command(window, "yes")
     assert window.app.match.live.turn == 100 and not window.app.match.live.terminal
     assert window.record.count() == 99 and window.app.editor is Side.WHITE
+
+
+def test_carrier_selected_without_attack_targets(window):
+    state = new_game()
+    piece = state.board["b1"]
+    state = replace(state, turn=20, pieces=dict(state.pieces) | {piece.piece_id: replace(piece, position="d4")},
+                    flags={1: Flag(1, "c4", FlagStatus.CARRIED, carrier_id=piece.piece_id)}, next_flag_id=2)
+    window.app.match.new(state)
+    window.refresh()
+    click(window, "d4")
+    assert window.gestures.selected == piece.piece_id
+    assert not window.app.mouse_targets(piece.piece_id) and not window.app.match.draft()
+    click(window, "d4")
+    assert window.gestures.selected is None
+
+
+def test_exit_and_window_close_require_confirmation(window, qt):
+    asked = []
+
+    def decline():
+        dialog = qt.activeModalWidget()
+        asked.append((dialog.windowTitle(), dialog.text(), dialog.defaultButton().text()))
+        QTest.keyClick(dialog, Qt.Key.Key_Return)
+
+    QTimer.singleShot(0, decline)
+    assert not window.close()
+    assert asked == [("Exit Regal Banners", "Exit Regal Banners?", "No")]
+    command(window, "exit")
+    command(window, "no")
+    assert window.isVisible() and window.app.editor is Side.WHITE
+    command(window, "exit")
+    command(window, "yes")
+    qt.processEvents()
+    assert window._closed and not window.isVisible()
+
+
+def test_arrow_lanes_separate_shared_intervals_only():
+    from gui.animation import Mark
+    from gui.board import arrow_lanes
+
+    for a, b, c, d in (("a1", "e5", "f6", "b2"), ("a3", "d3", "c3", "h3"),
+                       ("d1", "d5", "d5", "d1"), ("b1", "c3", "c3", "b1")):
+        first = Mark(1, Action.MOVE, a, b)
+        second = Mark(2, Action.ATTACK, c, d)
+        lanes = arrow_lanes([first, second])
+        offsets = [lanes[m][0] * (1 if m.origin < m.target else -1) for m in (first, second)]
+        assert offsets[0] == -offsets[1] != 0
+        assert lanes[first][1] == lanes[second][1] == 2
+    marks = [Mark(1, Action.MOVE, "a1", "d4"), Mark(2, Action.ATTACK, "d4", "e5"),
+             Mark(3, Action.MOVE, "b4", "e1")]
+    assert all(lane == (0, 1) for lane in arrow_lanes(marks).values())
+
+
+def test_window_closes_after_dialog_yes(window, qt):
+    QTimer.singleShot(0, lambda: qt.activeModalWidget().button(QMessageBox.StandardButton.Yes).click())
+    assert window.close() and window._closed

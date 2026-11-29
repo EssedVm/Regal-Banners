@@ -1,6 +1,6 @@
 # 程序架构
 
-《王旗》使用确定性规则引擎。真人和 Bot 都提交 `Command`，同一回合的两份完整提交基于同一开始快照。正式局面只在开局、读档、悔棋或结算时由会话更新，界面从会话读取并呈现。规则语义见 [形式化规则 v1.2](RULES.md)。
+《王旗》使用确定性规则引擎。真人和 Bot 都提交 `Command`，同一回合的两份完整提交基于同一开始快照。正式局面只在开局、读档、悔棋或结算时由会话更新，界面从会话读取并呈现。规则语义见 [形式化规则 v1.3](RULES.md)。
 
 ## 模块和依赖
 
@@ -64,12 +64,12 @@ flowchart LR
 
 ## 存档、兼容性与维护
 
-应用版本、规则版本、存档格式、配置格式与 Bot API 分别管理。0.3.0 写入 UTF-8 JSON，局面和回放信封的 `format` 为 `regal-banners/state` 和 `regal-banners/replay`，`version = 2`、`rules_version = "1.2"`。格式 2 使用 `flag_clock_offset` 和 `inherited_king_points` 保存重编号后的旗帜时间及继承的国王离场分。
+应用版本、规则版本、存档格式、配置格式与 Bot API 分别管理。局面和回放使用 UTF-8 JSON，信封的 `format` 分别为 `regal-banners/state` 和 `regal-banners/replay`，`version = 3`、`rules_version = "1.3"`。两端快照均记录本局四项规则。`flag_clock_offset` 和 `inherited_king_points` 保存重编号后的旗帜时间及继承的国王离场分。
 
-- 格式 1 且规则标签为 `1.1` 的单局面经校验可读。旧回放须按 v1.2 重新执行，核对旧事件字段与最终状态，再用同一次重算补齐攻击事件的展示字段。同方重复落点或旧占领语义造成的差异可能使回放被拒绝。可保留原件，用原版引擎查看。将可用旧档再次保存会写为当前格式。
+- 加载时校验当前格式及规则版本，拒绝早期版本。每组保留全部旗帜编号、状态和出生格，可还原本组刷新顺序。
 - `load_state()` 读取一张快照，`load_replay()` 读取回放。当前格式的读取和重放核验是两步，可用 `verify_replay()` 取得逐回合结果或用 `replay_game()` 取得核验后的最终快照。`load_recording()` 识别两类文件并返回 `Replay`。`load_verified_recording()` 一次完成识别和验证，返回 `VerifiedReplay`。单局面被包装为零回合回放。
 - `VerifiedReplay` 校验内存记录类型及首尾局面的规则不变量，再核对逐回合事件及最终状态。`Match.replace()` 接收原始 `Replay` 并验证，或采用已经取得的 `VerifiedReplay`，随后同时安装回放、重建历史、复位游标，并清除旧草稿、锁定和搜索。校验失败或确认取消时保留原正式对局。
-- 修改格式时维护 `FORMAT_VERSION`、`RULES_VERSION`、字段读取与验证，保留兼容旧档及预期拒绝的回归样本。保存用同目录临时文件在写完后替换目标。回放维护应同时核对 CLI 和 GUI 的校验路径。[序列化实现](../engine/serialization.py) · [回放回归](../tests/engine/test_desktop_api.py)
+- 修改格式时维护 `FORMAT_VERSION`、`RULES_VERSION`、字段读取与验证，保留当前格式往返及旧版本拒绝的回归样本。保存用同目录临时文件在写完后替换目标。回放维护应同时核对 CLI 和 GUI 的校验路径。[序列化实现](../engine/serialization.py) · [回放回归](../tests/engine/test_desktop_api.py)
 
 ## 独立引擎入口
 

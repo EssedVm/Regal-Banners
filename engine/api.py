@@ -5,7 +5,7 @@ from .commands import (
     get_required_deployment, validate_commands, validate_draft,
 )
 from .lifecycle import evaluate_game_end, restart_from_position
-from .models import GameResult, GameState, Observation, PieceType, Side
+from .models import GameResult, GameState, Observation, PieceType, RuleSettings, Side
 from .resolver import resolve_turn
 from .rules import PIECE_STATS, PieceStats, new_pieces
 
@@ -16,9 +16,9 @@ __all__ = [
 ]
 
 
-def new_game() -> GameState:
+def new_game(rules: RuleSettings = RuleSettings()) -> GameState:
     """Create the standard starting state, with turn one ready for submission."""
-    return GameState(1, new_pieces())
+    return GameState(1, new_pieces(), rules=rules)
 
 
 def get_observation(state: GameState, side: Side) -> Observation:

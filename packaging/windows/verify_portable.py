@@ -100,7 +100,8 @@ def launch(root: Path, workdir: Path):
     finally:
         if process.poll() is None:
             if window is not None:
-                post(window, 0x0010)  # WM_CLOSE
+                command(window, "exit")
+                command(window, "yes")
             try:
                 process.wait(timeout=5)
             except subprocess.TimeoutExpired:

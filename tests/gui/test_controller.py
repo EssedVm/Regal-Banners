@@ -200,7 +200,7 @@ def test_save_position_and_game_restore_distinct_positions(game, tmp_path):
     assert app.match.cursor is None and not app.match.draft()
 
 
-def test_legacy_score_replay_loads_for_log_history_and_animation(game, tmp_path, monkeypatch):
+def test_score_replay_loads_for_log_history_and_animation(game, tmp_path, monkeypatch):
     app, console, choices = game
     opening = new_game()
     pawn = opening.board["c2"]
@@ -209,14 +209,7 @@ def test_legacy_score_replay_loads_for_log_history_and_animation(game, tmp_path,
     }, flags={1: Flag(1, "c4", FlagStatus.CARRIED, carrier_id=pawn.piece_id)}, next_flag_id=2)
     replay, result = record_turn(new_replay(start), (Command(pawn.piece_id, Action.MOVE, "c2"),), ())
     data = replay_to_dict(replay)
-    for record in (data, data["initial_state"], data["final_state"]):
-        record.update(version=1, rules_version="1.1")
-        record.pop("flag_clock_offset", None)
-        record.pop("inherited_king_points", None)
-    for event in data["turns"][0]["events"]:
-        event.pop("impact_square")
-        event.pop("target_occupant_id")
-    path = tmp_path / "Legacy game.json"
+    path = tmp_path / "Scored game.json"
     path.write_text(json.dumps(data), encoding="utf-8")
 
     verified_turns = []
@@ -426,3 +419,23 @@ def test_special_target_projection_from_engine(game):
     assert app.mouse_targets(pawn.piece_id)["a2"][0].action is Action.PAWN_SWAP
     console.submit("order a3 a2")
     assert {mark.piece_id for mark in app.marks()} == {pawn.piece_id, other.piece_id}
+
+
+def test_rule_edits_apply_only_to_new_standard_games(game):
+    app, console, _ = game
+    original = app.match.live
+    for key, value in (("king_absent_penalty", 0), ("max_commands", 1), ("king_respawn_turns", 2)):
+        console.submit(f"config set rules.{key} {value}")
+    assert app.match.live is original
+    before = app.config.file.read_bytes()
+    for key, value in (("king_absent_penalty", 1), ("max_commands", 0), ("piece_respawn_turns", 0)):
+        console.submit(f"config set rules.{key} {value}")
+        assert console.lines()[-1].tone == "error"
+        assert app.config.file.read_bytes() == before
+    console.submit("new current")
+    console.submit("yes")
+    assert app.match.live.rules == original.rules
+    console.submit("new standard")
+    console.submit("yes")
+    assert app.match.live.rules == app.config.rules
+    assert app.match.live.rules.max_commands == 1

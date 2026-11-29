@@ -63,6 +63,7 @@ def _lock(board: SubmissionBoard, command: Command) -> Order:
 class _Turn:
     def __init__(self, state: GameState) -> None:
         self.turn = state.turn
+        self.rules = state.rules
         self.pieces = dict(state.pieces)
         self.flags = dict(state.flags)
         self.scores = {side: state.score[side] for side in Side}
@@ -74,6 +75,7 @@ class _Turn:
         self.windows = list(state.en_passant_windows)
         self.events: list[Event] = []
         self.command_results: list[CommandResult] = []
+        self.drops: dict[Square, tuple[Side, int]] = {}
         self.occupations: list[Hit] = []
         self.promotions: dict[int, PieceType | None] = {}
 
@@ -246,7 +248,7 @@ class _Turn:
         return victim, None, victim.position, victim.piece_id
 
     def _remove(self, piece: Piece, priority: int) -> None:
-        removed = removed_piece(piece, self.turn)
+        removed = removed_piece(piece, self.turn + self.rules.respawn_delay(piece))
         self.pieces[piece.piece_id] = removed
         self.death_count += 1
         self.deaths[piece.owner] += 1
@@ -261,6 +263,8 @@ class _Turn:
         if carried is not None:
             assert piece.position is not None
             dropped = drop(carried, piece.position, ground_flags(self.flags))
+            if dropped.position is not None:
+                self.drops[dropped.position] = (piece.owner, carried.flag_id)
             self.flags[carried.flag_id] = dropped
             self.events.append(Event(EventType.FLAG_DROPPED, self.turn, priority, piece.owner,
                                      piece.piece_id, flag_id=carried.flag_id, origin=piece.position,
@@ -310,6 +314,13 @@ class _Turn:
                     reason = FailureReason.TARGET_OCCUPIED
                 else:
                     self._move_piece(order, order.actor, square, defeated_id=hit.victim_id)
+                    dropped = self.drops.get(square)
+                    if dropped and dropped[0] is order.side.opponent and order.actor not in carried_flags(self.flags):
+                        flag = pickup(self.flags[dropped[1]], order.actor)
+                        self.flags[flag.flag_id] = flag
+                        self.events.append(Event(EventType.FLAG_PICKED, self.turn, side=order.side,
+                                                 piece_id=order.actor, flag_id=flag.flag_id, target=square,
+                                                 flag_status=flag.status))
                     continue
                 self.events.append(Event(EventType.OCCUPATION_FAILED, self.turn, side=order.side,
                                          piece_id=order.actor, target_piece_id=hit.victim_id,
@@ -358,7 +369,7 @@ class _Turn:
             self.events.append(Event(EventType.GAME_ENDED, self.turn, result=result))
         state = GameState(
             turn=self.turn if result is not None else self.turn + 1,
-            pieces=self.pieces, flags=self.flags, score=score, death_count=self.death_count,
+            rules=self.rules, pieces=self.pieces, flags=self.flags, score=score, death_count=self.death_count,
             deaths_by_side=SideTotals(self.deaths[Side.WHITE], self.deaths[Side.BLACK]), next_flag_id=self.next_flag_id,
             en_passant_windows=tuple(window for window in self.windows if window.valid_on_turn > self.turn), result=result,
             flag_clock_offset=self.flag_clock_offset, inherited_king_points=self.inherited_king_points,

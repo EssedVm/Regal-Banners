@@ -1,6 +1,8 @@
 """Scaled board, scrollable off-board sprites, and shared mouse gestures."""
 
+from collections import defaultdict
 from dataclasses import dataclass, replace
+from math import copysign, gcd, hypot
 
 from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QMouseEvent, QPainter, QPainterPath, QPen
@@ -46,6 +48,46 @@ class BoardGeometry:
         if self.black_down:
             col, row = 7 - col, 7 - row
         return QPointF(self.rect.x() + (col + 0.5) * self.cell, self.rect.y() + (row + 0.5) * self.cell)
+
+
+def arrow_lanes(marks: list[Mark]) -> dict[Mark, tuple[float, int]]:
+    """Assign parallel lanes to collinear paths sharing at least one lattice interval."""
+    lines = defaultdict(list)
+    for mark in marks:
+        if mark.origin is None or mark.origin == mark.target:
+            continue
+        start, end = sorted((mark.origin, mark.target))
+        x, y = ord(start[0]), int(start[1])
+        dx, dy = ord(end[0]) - x, int(end[1]) - y
+        steps = gcd(dx, dy)
+        dx, dy = dx // steps, dy // steps
+        along = x * dx + y * dy
+        lines[dx, dy, x * dy - y * dx].append((along, along + steps * (dx * dx + dy * dy), mark))
+
+    result = {}
+    for intervals in lines.values():
+        # Components that only meet at an endpoint use independent lanes.
+        component = []
+        ends = []
+        for start, end, mark in sorted(intervals, key=lambda item: (item[0], item[1], item[2].piece_id)):
+            if ends and start >= max(ends):
+                _place_lanes(component, len(ends), result)
+                component, ends = [], []
+            lane = next((i for i, last in enumerate(ends) if last <= start), len(ends))
+            if lane == len(ends):
+                ends.append(end)
+            else:
+                ends[lane] = end
+            component.append((mark, lane))
+        _place_lanes(component, len(ends), result)
+    return result
+
+
+def _place_lanes(component, count, result):
+    for mark, lane in component:
+        offset = (lane - (count - 1) / 2) * min(.32, .78 / count)
+        # The painter's normal reverses when the command runs in the opposite direction.
+        result[mark] = (offset if mark.origin < mark.target else -offset, count)
 
 
 class Gestures:
@@ -98,7 +140,7 @@ class Gestures:
             self._target(actor, target)
         elif self.selected is not None and self._target(self.selected, target):
             pass
-        elif piece_id is not None and self.app.mouse_targets(piece_id):
+        elif piece_id is not None and self.app.mouse_selectable(piece_id):
             self.select(piece_id if piece_id != self.selected else None)
         else:
             self.select(None)
@@ -212,16 +254,16 @@ class Board(PieceSurface):
         if self.frame is None:
             view = BoardView.from_state(shown)
             self._scene(painter, geometry, view)
-            for mark in self.marks:
-                self._mark(painter, geometry, mark, view)
+            self._marks(painter, geometry, view, [(mark, 1.0) for mark in self.marks])
         else:
             self._frame(painter, geometry, self.frame)
 
         if selected is not None and self.frame is None:
-            for target in self.app.mouse_targets(selected.piece_id):
+            for target, choices in self.app.mouse_targets(selected.piece_id).items():
+                color = s.ATTACK_TARGET if choices[0].action is Action.ATTACK else s.TARGET
                 occupied = target in shown.board
-                painter.setBrush(Qt.BrushStyle.NoBrush if occupied else s.TARGET)
-                painter.setPen(QPen(s.TARGET, max(2, cell * 0.045)) if occupied else Qt.PenStyle.NoPen)
+                painter.setBrush(Qt.BrushStyle.NoBrush if occupied else color)
+                painter.setPen(QPen(color, max(2, cell * 0.045)) if occupied else Qt.PenStyle.NoPen)
                 painter.drawEllipse(centered(geometry.center(target), cell * (0.84 if occupied else 0.22)))
 
     def _coordinates(self, painter: QPainter, geometry: BoardGeometry) -> None:
@@ -292,19 +334,31 @@ class Board(PieceSurface):
                 self._piece(painter, geometry, geometry.center(old.position), old, carried, 1 - progress)
             elif new.on_board:
                 self._piece(painter, geometry, geometry.center(new.position), new, carried, progress)
-        for mark in segment.marks:
-            self._mark(painter, geometry, mark, before)
+        marks = [(mark, 1.0) for mark in segment.marks]
         for mark in segment.fading:
             moving = mark.action in (Action.MOVE, Action.CASTLE, Action.PAWN_SWAP) and not mark.failed
-            self._mark(painter, geometry, mark, before, float(progress < 1) if moving else 1 - progress)
+            marks.append((mark, float(progress < 1) if moving else 1 - progress))
+        self._marks(painter, geometry, before, marks)
         for ray in segment.rays:
             start, end = geometry.center(ray.origin), geometry.center(ray.target)
-            painter.setOpacity(1 if segment.extending else 1 - progress)
+            length = progress if segment.extending else 1
+            opacity = 1 if segment.extending else 1 - progress
+            if segment.simultaneous_rays:
+                length = min(1, 2 * progress)
+                opacity = min(1, 2 * (1 - progress))
+            painter.setOpacity(opacity)
             painter.setPen(QPen(s.ATTACK, max(2, geometry.cell * .09), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-            painter.drawLine(start, start + (end - start) * progress if segment.extending else end)
+            painter.drawLine(start, start + (end - start) * length)
             painter.setOpacity(1)
 
-    def _mark(self, painter: QPainter, geometry: BoardGeometry, mark: Mark, view: BoardView, opacity: float = 1) -> None:
+    def _marks(self, painter: QPainter, geometry: BoardGeometry, view: BoardView,
+               marks: list[tuple[Mark, float]]) -> None:
+        lanes = arrow_lanes([mark for mark, opacity in marks if opacity > 0])
+        for mark, opacity in marks:
+            self._mark(painter, geometry, mark, view, opacity, *lanes.get(mark, (0, 1)))
+
+    def _mark(self, painter: QPainter, geometry: BoardGeometry, mark: Mark, view: BoardView,
+              opacity: float, lane: float, count: int) -> None:
         if opacity <= 0:
             return
         painter.setOpacity(opacity)
@@ -312,7 +366,8 @@ class Board(PieceSurface):
         target = geometry.center(mark.target)
         color = s.FAILED if mark.failed else s.ATTACK if mark.action is Action.ATTACK else s.MOVE
         pen_style = Qt.PenStyle.DashLine if mark.failed else Qt.PenStyle.SolidLine
-        painter.setPen(QPen(color, cell * .067, pen_style, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        width = .067 if count == 1 else min(.046, .48 / count)
+        painter.setPen(QPen(color, cell * width, pen_style, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
         painter.setBrush(Qt.BrushStyle.NoBrush)
         if mark.action is Action.DEPLOY:
             piece = view.pieces[mark.piece_id]
@@ -326,19 +381,29 @@ class Board(PieceSurface):
         else:
             origin = geometry.center(mark.origin)
             delta = target - origin
-            length = (delta.x() ** 2 + delta.y() ** 2) ** .5
+            length = hypot(delta.x(), delta.y())
             unit = delta / length
             normal = QPointF(-unit.y(), unit.x())
-            start, end = origin + unit * (cell * .13), target - unit * (cell * .18)
+            if mark.action is Action.PAWN_SWAP and count == 2:
+                lane = copysign(.28, lane)
+            offset = normal * (cell * lane)
+            start = origin + offset + unit * (cell * .13)
+            end = target + offset - unit * (cell * .18)
             path = QPainterPath(start)
             if mark.action is Action.PAWN_SWAP:
-                path.quadTo((start + end) / 2 + normal * (cell * .9), end)
-                unit = unit + normal * -.55
+                control = (start + end) / 2 + normal * (cell * copysign(.10, lane))
+                path.quadTo(control, end)
+                tangent = end - control
+                unit = tangent / hypot(tangent.x(), tangent.y())
+                normal = QPointF(-unit.y(), unit.x())
             else:
                 path.lineTo(end)
-            path.moveTo(end - unit * (cell * .20) + normal * (cell * .13))
+            head = .20 if count == 1 else min(.15, .5 / count)
+            base = end - unit * (cell * head)
+            wing = normal * (cell * head * .60)
+            path.moveTo(base + wing)
             path.lineTo(end)
-            path.lineTo(end - unit * (cell * .20) - normal * (cell * .13))
+            path.lineTo(base - wing)
             painter.drawPath(path)
         painter.setOpacity(1)
 

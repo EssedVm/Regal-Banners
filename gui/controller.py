@@ -7,7 +7,7 @@ from datetime import datetime
 from pathlib import Path
 
 from engine import (
-    Command, GameState, PieceType, Side, get_command_limit, get_required_deployment, restart_from_position,
+    Command, GameState, PieceType, Side, TurnType, get_command_limit, get_required_deployment, new_game, restart_from_position,
     validate_draft,
 )
 from engine.serialization import Replay, VerifiedReplay, load_verified_recording, save_replay, save_state
@@ -131,6 +131,15 @@ class Controller:
             return {}
         return mouse_choices(self.match.live, side, piece_id, self.match.draft())
 
+    def mouse_selectable(self, piece_id: int) -> bool:
+        state = self.match.live
+        piece = state.pieces[piece_id]
+        if (state.turn_type is TurnType.ACTION and piece.on_board and piece.owner is self.editor
+                and piece.current_type not in (PieceType.KING, PieceType.PAWN)
+                and any(flag.carrier_id == piece_id for flag in state.flags.values())):
+            return True
+        return bool(self.mouse_targets(piece_id))
+
     def mouse_order(self, command: Command) -> None:
         side = self.editor
         if side is None:
@@ -219,7 +228,7 @@ class Controller:
 
     def new(self, current: GameState | None) -> str:
         before = self.match.shown
-        self.match.new(restart_from_position(current) if current is not None else None)
+        self.match.new(restart_from_position(current) if current is not None else new_game(self.config.rules))
         self._reset()
         self._play(before, self.match.live)
         return f"New game started. {title_for_turn(self.match.live.turn)}."

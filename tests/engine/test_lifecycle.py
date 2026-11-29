@@ -8,20 +8,20 @@ from engine import (
 )
 
 
-def test_king_deployment_eligibility_begins_at_t_plus_ten(position, order, piece_id):
+def test_king_deployment_eligibility_begins_at_t_plus_five(position, order, piece_id):
     start = position(20, {"d2": "d4", "e8": "e5", "e1": "e1"})
     assert get_command_limit(start, S.BLACK) == 8
     result = resolve_turn(start, [order("d2", A.ATTACK, "e5")], [])
     state = result.state
     assert state.score == SideTotals(1, 0)
-    assert state.pieces[piece_id("e8")].available_turn == 30
+    assert state.pieces[piece_id("e8")].available_turn == 25
     deploy = order("e8", A.DEPLOY, "e8")
-    for turn in range(21, 30):
+    for turn in range(21, 25):
         assert state.turn == turn and get_command_limit(state, S.BLACK) == 4
         assert validate_commands(state, S.BLACK, [deploy]).issues[0].code is V.DEPLOYMENT_UNAVAILABLE
         assert get_required_deployment(state, S.BLACK) is None
         state = resolve_turn(state, [], []).state
-    assert state.turn == 30 and get_required_deployment(state, S.BLACK) == deploy
+    assert state.turn == 25 and get_required_deployment(state, S.BLACK) == deploy
     assert validate_commands(state, S.BLACK, []).issues[0].code is V.REQUIRED_KING_DEPLOYMENT
     with pytest.raises(InvalidCommandsError):
         resolve_turn(state, [], [])

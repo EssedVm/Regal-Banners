@@ -9,6 +9,7 @@ from threading import Event
 from PySide6.QtCore import QCoreApplication, QTimer
 from PySide6.QtWidgets import QApplication
 
+from engine import new_game
 from game_app.bootstrap import data_directory_parser, initialize_application
 from game_app.bot_plugins import discover_bots
 from game_app.paths import APP_NAME, AppPaths
@@ -30,7 +31,7 @@ def main(registry: BotRegistry | None = None, *, argv: Sequence[str] | None = No
     app = QApplication([sys.argv[0], *qt_args])
     QCoreApplication.setApplicationName(APP_NAME)
     registry = registry if registry is not None else BotRegistry()
-    controller = Controller(Match(registry), startup.config)
+    controller = Controller(Match(registry, state=new_game(startup.config.rules)), startup.config)
     window = Window(controller)
     for error in startup.issues:
         window.console.write(f"Startup initialization failed. {error_text(error)}", "error")

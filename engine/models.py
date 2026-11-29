@@ -31,7 +31,7 @@ class PieceType(StrEnum):
 
 
 class Action(StrEnum):
-    """All command types in rules v1.2."""
+    """All command types."""
 
     MOVE = "MOVE"
     ATTACK = "ATTACK"
@@ -130,6 +130,25 @@ class Command:
 
 
 @dataclass(frozen=True, slots=True)
+class RuleSettings:
+    king_respawn_turns: int = 5
+    piece_respawn_turns: int = 10
+    max_commands: int = 8
+    king_absent_penalty: int = 4
+
+    def __post_init__(self) -> None:
+        for name in ("king_respawn_turns", "piece_respawn_turns", "max_commands"):
+            value = getattr(self, name)
+            if type(value) is not int or value < 1:
+                raise ValueError(f"rules.{name} must be a positive integer.")
+        if type(self.king_absent_penalty) is not int or not 0 <= self.king_absent_penalty < self.max_commands:
+            raise ValueError("rules.king_absent_penalty must be a nonnegative integer below rules.max_commands.")
+
+    def respawn_delay(self, piece: Piece) -> int:
+        return self.king_respawn_turns if piece.base_type is PieceType.KING else self.piece_respawn_turns
+
+
+@dataclass(frozen=True, slots=True)
 class GameState:
     """Complete public game snapshot at the start, or terminal end, of a turn."""
 
@@ -144,6 +163,7 @@ class GameState:
     result: GameResult | None = None
     flag_clock_offset: int = 0
     inherited_king_points: int = 0
+    rules: RuleSettings = RuleSettings()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "pieces", MappingProxyType(dict(sorted(self.pieces.items()))))

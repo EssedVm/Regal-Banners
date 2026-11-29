@@ -7,7 +7,7 @@ from types import MappingProxyType
 
 from engine import (
     Action, Command, Event, EventType as E, FlagStatus, GameResult, GameState, PieceType, Side,
-    SideTotals, Square, between, get_command_placements,
+    SideTotals, Square, get_command_placements,
 )
 from game_session import Turn
 
@@ -108,6 +108,7 @@ class Segment:
     extending: bool = False
     dissolve: bool = False
     immediate_damage: bool = False
+    simultaneous_rays: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -196,24 +197,10 @@ def _project(view: BoardView, events: tuple[Event, ...]) -> BoardView:
                    death_count=deaths, result=result)
 
 
-def _touched(events: tuple[Event, ...], marks: tuple[Mark, ...]) -> set[int | str]:
-    touched = {item for event in events for item in
-               (event.piece_id, event.target_piece_id, event.target_occupant_id,
-                event.origin, event.target, event.impact_square) if item is not None}
-    for mark in marks:
-        touched.add(mark.piece_id)
-        touched.add(mark.target)
-        if mark.origin is not None:
-            touched.add(mark.origin)
-            if mark.origin != mark.target:
-                touched.update(between(mark.origin, mark.target))
-    return touched
-
-
 def _stage(event: Event) -> int | E:
     if event.priority is not None:
         return event.priority
-    if event.kind is E.OCCUPATION_FAILED:
+    if event.kind in (E.OCCUPATION_FAILED, E.FLAG_PICKED):
         return E.OCCUPIED
     if event.kind is E.SCORE_CHANGED:
         return E.FLAG_SCORED
@@ -222,45 +209,35 @@ def _stage(event: Event) -> int | E:
 
 def timeline_for_turn(turn: Turn, *, stepped: bool = True) -> Timeline:
     initial = turn.before
-    pending = {}
-    for item in turn.result.command_results:
-        pending[item.command.piece_id] = (item.priority, order_marks(initial, item.command))
-    revealed = tuple(mark for _, marks in pending.values() for mark in marks)
+    pending = {item.command.piece_id: order_marks(initial, item.command) for item in turn.result.command_results}
+    revealed = tuple(mark for marks in pending.values() for mark in marks)
     current = BoardView.from_state(initial)
     segments = [Segment(current, current, REVEAL_MS, revealed)] if revealed else []
-    events = (event for event in turn.result.events if event.kind is not E.COMMAND_ACCEPTED)
-    groups: list[tuple[tuple[Event, ...], bool, set[int | str]]] = []
-    for stage, grouped in groupby(events, key=_stage):
-        batch = tuple(grouped)
-        stage_marks = tuple(mark for priority, marks in pending.values() if priority == stage for mark in marks)
-        touched = _touched(batch, stage_marks)
-        mergeable = isinstance(stage, int) and not any(mark.action is Action.DEPLOY for mark in stage_marks)
-        if not stepped and mergeable and groups and groups[-1][1] and touched.isdisjoint(groups[-1][2]):
-            prior_events, _, prior_touched = groups.pop()
-            groups.append((prior_events + batch, True, prior_touched | touched))
-        else:
-            groups.append((batch, mergeable, touched))
-
-    for batch, _, _ in groups:
+    events = tuple(event for event in turn.result.events if event.kind is not E.COMMAND_ACCEPTED)
+    batches = (tuple(group) for _, group in groupby(events, key=_stage)) if stepped else (events,)
+    for batch in batches:
         active = {event.piece_id: event for event in batch if event.kind in (E.COMMAND_SUCCEEDED, E.COMMAND_FAILED)}
         fading = []
         for piece_id in active:
-            _, marks = pending.pop(piece_id)
+            marks = pending.pop(piece_id)
             failed = active[piece_id].kind is E.COMMAND_FAILED
             fading.extend(replace(mark, failed=failed) for mark in marks)
-        fixed = tuple(mark for _, marks in pending.values() for mark in marks)
+        fixed = tuple(mark for marks in pending.values() for mark in marks)
         attacks = tuple(event for event in batch if event.kind is E.ATTACK)
-        fired = {event.piece_id for event in attacks}
         rays = tuple(Ray(event.origin, event.impact_square if event.reason == "PATH_BLOCKED" else event.target)
                      for event in attacks)
-        fading = tuple(mark for mark in fading if mark.piece_id not in fired)
+        fading = tuple(fading)
         if rays:
-            segments.append(Segment(current, current, RAY_MS, fixed + fading, rays=rays, extending=True))
+            fixed = tuple(mark for mark in fixed if mark.action is not Action.ATTACK)
+            fading = tuple(mark for mark in fading if mark.action is not Action.ATTACK)
+            if stepped:
+                segments.append(Segment(current, current, RAY_MS, fixed + fading, rays=rays, extending=True))
         updated = _project(current, batch)
         if updated != current or fading or rays:
             moving = any(event.kind in (E.PIECE_MOVED, E.OCCUPIED) for event in batch)
             segments.append(Segment(current, updated, MOVE_MS if moving else FADE_MS, fixed, fading,
-                                    rays, immediate_damage=any(event.kind is E.DAMAGE for event in batch)))
+                                    rays, immediate_damage=any(event.kind is E.DAMAGE for event in batch),
+                                    simultaneous_rays=bool(rays) and not stepped))
         current = updated
     segments.append(Segment(current, BoardView.from_state(turn.after), FINAL_MS))
     return Timeline(tuple(segments))

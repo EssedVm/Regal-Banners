@@ -2,7 +2,7 @@
 
 import json
 from collections.abc import Mapping, Sequence
-from dataclasses import MISSING, InitVar, dataclass, field, fields, is_dataclass, replace
+from dataclasses import MISSING, dataclass, field, fields, is_dataclass
 from enum import StrEnum
 from functools import cache
 from pathlib import Path
@@ -14,16 +14,15 @@ from .api import new_game, resolve_turn
 from .lifecycle import evaluate_game_end
 from .models import (
     Command, EnPassantWindow, Event, Flag, FlagStatus, GameResult, GameState,
-    InvalidCommandsError, Piece, PieceType, Side, SideTotals, TurnResult,
+    InvalidCommandsError, Piece, PieceType, RuleSettings, Side, SideTotals, TurnResult,
 )
 from .rules import (
-    BOARD_SQUARES, CENTER_SQUARES, DEPLOY_DELAY, FIRST_FLAG_TURN, FLAG_LIMIT, MAX_TURNS,
+    BOARD_SQUARES, FIRST_FLAG_TURN, FLAG_LIMIT, GROUP_FOR_SQUARE, MAX_TURNS,
     PROMOTION_TYPES, displacement, forward, in_home, new_pieces,
 )
 
-FORMAT_VERSION = 2
-RULES_VERSION = "1.2"
-LEGACY_HEADER = (1, "1.1")
+FORMAT_VERSION = 3
+RULES_VERSION = "1.3"
 T = TypeVar("T")
 
 
@@ -66,9 +65,8 @@ class VerifiedReplay:
 
     replay: Replay
     results: tuple[TurnResult, ...] = field(init=False)
-    _legacy: InitVar[bool] = field(default=False, kw_only=True)
 
-    def __post_init__(self, _legacy: bool) -> None:
+    def __post_init__(self) -> None:
         replay = self.replay
         _check_native(GameState, replay.initial_state, "replay.initial_state")
         _check_state(replay.initial_state)
@@ -76,11 +74,7 @@ class VerifiedReplay:
             _check_native(GameState, replay.final_state, "replay.final_state")
             _check_state(replay.final_state)
         _check_native(tuple[RecordedTurn, ...], replay.turns, "replay.turns")
-        results = _verify_replay(replay, legacy=_legacy)
-        if _legacy:
-            turns = tuple(replace(turn, events=result.events)
-                          for turn, result in zip(replay.turns, results, strict=True))
-            object.__setattr__(self, "replay", replace(replay, turns=turns))
+        results = verify_replay(replay)
         object.__setattr__(self, "results", results)
 
 
@@ -203,10 +197,7 @@ def _envelope(kind: str) -> dict[str, object]:
 
 def _read_envelope(value: object, kind: str, fields: set[str]) -> dict[str, object]:
     raw = _object(value, kind)
-    legacy = type(raw.get("version")) is int and (raw["version"], raw.get("rules_version")) == LEGACY_HEADER
     for key, expected in _envelope(kind).items():
-        if legacy and key in ("version", "rules_version"):
-            continue
         if type(raw.get(key)) is not type(expected) or raw.get(key) != expected:
             raise DataFormatError(f"Unsupported {kind}.{key}: {raw.get(key)!r}; expected {expected!r}.")
     _require_keys(raw, fields | _envelope(kind).keys(), kind)
@@ -218,6 +209,7 @@ def state_to_dict(state: GameState) -> dict[str, object]:
     return {
         **_envelope("state"),
         "turn": state.turn,
+        "rules": _encode(state.rules),
         "pieces": _encode(tuple(state.pieces.values())),
         "flags": _encode(tuple(state.flags.values())),
         "score": _encode(state.score),
@@ -235,11 +227,8 @@ def state_from_dict(value: object) -> GameState:
     """Parse a supported state document and check its board and lifecycle invariants."""
     fields = {
         "turn", "pieces", "flags", "score", "death_count", "deaths_by_side", "next_flag_id",
-        "en_passant_windows", "result",
+        "en_passant_windows", "result", "flag_clock_offset", "inherited_king_points", "rules",
     }
-    legacy = _object(value, "state").get("version") == 1
-    if not legacy:
-        fields |= {"flag_clock_offset", "inherited_king_points"}
     raw = _read_envelope(value, "state", fields)
     pieces = _record_array(Piece, raw["pieces"], "state.pieces")
     flags = _record_array(Flag, raw["flags"], "state.flags")
@@ -247,15 +236,21 @@ def state_from_dict(value: object) -> GameState:
     flag_map = {flag.flag_id: flag for flag in flags}
     if len(pieces) != len(piece_map) or len(flags) != len(flag_map):
         raise DataFormatError("Duplicate piece or flag ID.")
+    settings = _object(raw["rules"], "state.rules")
+    _require_keys(settings, set(_record_fields(RuleSettings)[0]), "state.rules")
+    try:
+        rules = _record(RuleSettings, settings, "state.rules")
+    except ValueError as error:
+        raise DataFormatError(str(error)) from error
     state = GameState(
-        turn=_integer(raw, "turn"), pieces=piece_map, flags=flag_map,
+        rules=rules, turn=_integer(raw, "turn"), pieces=piece_map, flags=flag_map,
         score=_record(SideTotals, raw["score"], "state.score"), death_count=_integer(raw, "death_count"),
         deaths_by_side=_record(SideTotals, raw["deaths_by_side"], "state.deaths_by_side"),
         next_flag_id=_integer(raw, "next_flag_id"),
         en_passant_windows=_record_array(EnPassantWindow, raw["en_passant_windows"], "state.en_passant_windows"),
         result=None if raw["result"] is None else GameResult(_read_value(GameResult, raw["result"], "state.result")),
-        flag_clock_offset=0 if legacy else _integer(raw, "flag_clock_offset"),
-        inherited_king_points=0 if legacy else _integer(raw, "inherited_king_points"),
+        flag_clock_offset=_integer(raw, "flag_clock_offset"),
+        inherited_king_points=_integer(raw, "inherited_king_points"),
     )
     _check_state(state)
     return state
@@ -294,9 +289,10 @@ def _check_state(state: GameState) -> None:
                 or (piece.current_type is not piece.base_type and not (piece.promoted and piece.current_type in PROMOTION_TYPES))):
             raise DataFormatError(f"Piece {piece_id} has invalid attributes.")
         if piece.position is None:
-            minimum = 1 if state.flag_clock_offset else DEPLOY_DELAY + 1
+            delay = state.rules.respawn_delay(piece)
+            minimum = 1 if state.flag_clock_offset else delay + 1
             if (piece.hp != 0 or piece.available_turn is None
-                    or not minimum <= piece.available_turn <= completed + DEPLOY_DELAY
+                    or not minimum <= piece.available_turn <= completed + delay
                     or piece.promoted or piece.castling_right or piece.pawn_double_bonus_turn is not None):
                 raise DataFormatError(f"Piece {piece_id} has invalid off-board state.")
             continue
@@ -332,14 +328,20 @@ def _check_flags(state: GameState, completed: int) -> None:
             any(not 0 < flag_id < state.next_flag_id for flag_id in state.flags) or
             (state.flags and completed + state.flag_clock_offset < FIRST_FLAG_TURN)):
         raise DataFormatError("Invalid flag history or next flag ID.")
-    reserved: set[str] = set()
+    latest: dict[tuple[str, str], Flag] = {}
+    active = 0
     ground: set[str] = set()
     carriers: set[int] = set()
     for flag_id, flag in state.flags.items():
-        valid = flag.flag_id == flag_id and isinstance(flag.status, FlagStatus) and flag.spawn_square in CENTER_SQUARES
-        if flag.status is not FlagStatus.SCORED:
-            valid = valid and flag.spawn_square not in reserved
-            reserved.add(flag.spawn_square)
+        group = GROUP_FOR_SQUARE.get(flag.spawn_square)
+        if group is None:
+            raise DataFormatError(f"Flag {flag_id} has an invalid spawn square.")
+        previous = latest.get(group)
+        valid = (flag.flag_id == flag_id and isinstance(flag.status, FlagStatus)
+                 and (flag.spawn_square == group[0] if previous is None else
+                      previous.status is FlagStatus.SCORED and flag.spawn_square != previous.spawn_square))
+        latest[group] = flag
+        active += flag.status is not FlagStatus.SCORED
         if flag.status is FlagStatus.GROUND:
             valid = valid and flag.position in BOARD_SQUARES and flag.position not in ground and flag.carrier_id is None
             if flag.position is not None:
@@ -354,9 +356,9 @@ def _check_flags(state: GameState, completed: int) -> None:
             valid = valid and flag.position is None and flag.carrier_id is None
         if not valid:
             raise DataFormatError(f"Flag {flag.flag_id} has an invalid position, carrier or spawn square.")
-    scored = len(state.flags) - len(reserved)
+    scored = len(state.flags) - active
     baseline = scored + state.inherited_king_points
-    if len(reserved) > FLAG_LIMIT or not baseline <= state.score.white + state.score.black <= baseline + state.death_count:
+    if active > FLAG_LIMIT or not baseline <= state.score.white + state.score.black <= baseline + state.death_count:
         raise DataFormatError("Flag count and score are inconsistent.")
 
 
@@ -389,10 +391,6 @@ def replay_game(replay: Replay) -> GameState:
 
 def verify_replay(replay: Replay) -> tuple[TurnResult, ...]:
     """Verify a recording and return the reconstructed snapshots and results."""
-    return _verify_replay(replay, legacy=False)
-
-
-def _verify_replay(replay: Replay, *, legacy: bool) -> tuple[TurnResult, ...]:
     state = replay.initial_state
     results = []
     for recorded in replay.turns:
@@ -402,11 +400,7 @@ def _verify_replay(replay: Replay, *, legacy: bool) -> tuple[TurnResult, ...]:
             result = resolve_turn(state, recorded.white_commands, recorded.black_commands)
         except InvalidCommandsError as error:
             raise ReplayMismatchError(f"Invalid commands at turn {state.turn}: {error}") from error
-        events = result.events
-        if legacy:
-            events = tuple(replace(event, impact_square=None, target_occupant_id=None)
-                           if event.impact_square is not None else event for event in events)
-        if events != recorded.events:
+        if result.events != recorded.events:
             raise ReplayMismatchError(f"Events differ at turn {state.turn}.")
         state = result.state
         results.append(result)
@@ -422,14 +416,8 @@ def replay_to_dict(replay: Replay) -> dict[str, object]:
 
 
 def replay_from_dict(value: object) -> Replay:
-    """Parse a replay document, verifying and upgrading legacy event metadata."""
-    replay, legacy = _parse_replay(value)
-    return VerifiedReplay(replay, _legacy=True).replay if legacy else replay
-
-
-def _parse_replay(value: object) -> tuple[Replay, bool]:
+    """Parse a recording with matching rules and format headers."""
     raw = _read_envelope(value, "replay", {"initial_state", "turns", "final_state"})
-    legacy = raw["version"] == 1
     header = (raw["version"], raw["rules_version"])
     for name in ("initial_state", "final_state"):
         snapshot = _object(raw[name], name)
@@ -445,7 +433,7 @@ def _parse_replay(value: object) -> tuple[Replay, bool]:
             _record_array(Command, row["black_commands"], f"{path}.black_commands"),
             _record_array(Event, row["events"], f"{path}.events"),
         ))
-    return Replay(state_from_dict(raw["initial_state"]), tuple(turns), state_from_dict(raw["final_state"])), legacy
+    return Replay(state_from_dict(raw["initial_state"]), tuple(turns), state_from_dict(raw["final_state"]))
 
 
 def _read_file(path: str | Path) -> object:
@@ -491,20 +479,14 @@ def load_replay(path: str | Path) -> Replay:
 
 def load_recording(path: str | Path) -> Replay:
     """Read either a position or a replay based on its engine envelope."""
-    replay, legacy = _read_recording(path)
-    return VerifiedReplay(replay, _legacy=True).replay if legacy else replay
+    raw = _object(_read_file(path), "recording")
+    if raw.get("format") == "regal-banners/state":
+        return new_replay(state_from_dict(raw))
+    if raw.get("format") == "regal-banners/replay":
+        return replay_from_dict(raw)
+    raise DataFormatError(f"Unknown recording format: {raw.get('format')!r}.")
 
 
 def load_verified_recording(path: str | Path) -> VerifiedReplay:
     """Read a position or a replay and reconstruct its results in one pass."""
-    replay, legacy = _read_recording(path)
-    return VerifiedReplay(replay, _legacy=legacy)
-
-
-def _read_recording(path: str | Path) -> tuple[Replay, bool]:
-    raw = _object(_read_file(path), "recording")
-    if raw.get("format") == "regal-banners/state":
-        return new_replay(state_from_dict(raw)), False
-    if raw.get("format") == "regal-banners/replay":
-        return _parse_replay(raw)
-    raise DataFormatError(f"Unknown recording format: {raw.get('format')!r}.")
+    return VerifiedReplay(load_recording(path))

@@ -6,7 +6,7 @@ from time import monotonic
 from PySide6.QtCore import QPoint, QPointF, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import (
-    QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow,
+    QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMessageBox,
     QScrollArea, QSizePolicy, QTextEdit, QVBoxLayout, QWidget,
 )
 
@@ -172,7 +172,7 @@ class Window(QMainWindow):
     def __init__(self, controller: Controller) -> None:
         super().__init__()
         self.app = controller
-        self.console = Console(controller, self._choose_file)
+        self.console = Console(controller, self._choose_file, self._exit_confirmed)
         self.console.write("Type help for commands.")
         self.art = s.Artwork()
         self.setWindowTitle("Regal Banners")
@@ -216,6 +216,7 @@ class Window(QMainWindow):
         self._started_at = 0.0
         self._frame = None
         self._closed = False
+        self._exit_approved = False
         self.app.on_change = self.refresh
         self._timer = QTimer(self, interval=20)
         self._timer.timeout.connect(self.refresh)
@@ -337,7 +338,8 @@ class Window(QMainWindow):
             self.refresh()
             return
         label = item.data(Qt.ItemDataRole.UserRole)
-        self.console.write(self.app.view(str(label)))
+        selected = self.app.match.cursor is not None and label == self.app.match.label(self.app.match.cursor)
+        self.console.write(self.app.view("live" if selected else str(label)))
         self.refresh()
 
     def _ghost(self, piece_id, point) -> None:
@@ -495,8 +497,26 @@ class Window(QMainWindow):
         self._update_record()
         self._update_console()
 
+    def _exit_confirmed(self) -> str:
+        self._exit_approved = True
+        QTimer.singleShot(0, self.close)
+        return "Exiting Regal Banners."
+
     def closeEvent(self, event) -> None:
-        self._closed = True
         self._timer.stop()
+        if not self._exit_approved:
+            yes, no = QMessageBox.StandardButton.Yes, QMessageBox.StandardButton.No
+            dialog = QMessageBox(QMessageBox.Icon.Question, "Exit Regal Banners", "Exit Regal Banners?", yes | no, self)
+            dialog.setOption(QMessageBox.Option.DontUseNativeDialog)
+            dialog.button(yes).setText("Yes")
+            dialog.button(no).setText("No")
+            dialog.setDefaultButton(no)
+            answer = dialog.exec()
+            dialog.deleteLater()
+            if answer != yes:
+                event.ignore()
+                self._timer.start()
+                return
+        self._closed = True
         self.app.close()
         super().closeEvent(event)
