@@ -23,8 +23,10 @@ def test_portable_check_rejects_native_library_without_its_notice(tmp_path, monk
     verify = script("verify_portable", monkeypatch)
     bundle = tmp_path / "test.zip"
     with ZipFile(bundle, "w") as archive:
-        for name in ("bot/", "saves/", "logs/", "Regal Banners.exe", "config.toml", "用户使用说明.md",
-                     "许可证及第三方许可声明.md", "_internal/licenses/Python.txt", f"_internal/{binary}"):
+        for name in ("bot/", "saves/", "logs/", "Regal Banners.exe", "config.toml", "README.md", "LICENSE.md",
+                     "CHANGELOG.md", "docs/ARCHITECTURE.md", "docs/BOT_API.md", "docs/CONFIG.md",
+                     "docs/GUI.md", "docs/RULES.md", "docs/TESTING.md", "_internal/licenses/Python.txt",
+                     f"_internal/{binary}"):
             archive.writestr(f"Regal Banners/{name}", "placeholder")
         for index in range(13):
             archive.writestr(f"Regal Banners/_internal/gui/assets/{index}.svg", "placeholder")
@@ -46,7 +48,7 @@ def test_build_reports_published_directory_on_legacy_output_encoding(tmp_path, m
             pass
 
     def build(source, work, output, revision, timestamp, wheelhouse):
-        destination = output / "0.3.0-aabbccdd8899"
+        destination = output / "0.3.1-aabbccdd8899"
         destination.mkdir()
         (destination / "SHA256SUMS.txt").touch()
         return destination
@@ -59,4 +61,4 @@ def test_build_reports_published_directory_on_legacy_output_encoding(tmp_path, m
         assert release.main() == 0
         stdout.flush()
         assert b"Release artifacts:" in sink.getvalue()
-    assert (output / "0.3.0-aabbccdd8899" / "SHA256SUMS.txt").is_file()
+    assert (output / "0.3.1-aabbccdd8899" / "SHA256SUMS.txt").is_file()

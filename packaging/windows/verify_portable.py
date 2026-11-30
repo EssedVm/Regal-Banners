@@ -140,8 +140,10 @@ def board_positions(game):
 def extract(bundle: Path, directory: Path) -> Path:
     with ZipFile(bundle) as archive:
         files = set(archive.namelist())
-        for name in ("bot/", "saves/", "logs/", f"{APP}.exe", "config.toml", "用户使用说明.md",
-                     "许可证及第三方许可声明.md", "_internal/licenses/Python.txt"):
+        for name in ("bot/", "saves/", "logs/", f"{APP}.exe", "config.toml", "README.md",
+                     "LICENSE.md", "CHANGELOG.md", "docs/ARCHITECTURE.md", "docs/BOT_API.md",
+                     "docs/CONFIG.md", "docs/GUI.md", "docs/RULES.md", "docs/TESTING.md",
+                     "_internal/licenses/Python.txt"):
             assert f"{APP}/{name}" in files, name
         check_native_licenses({name.removeprefix(f"{APP}/") for name in files if name.startswith(f"{APP}/")})
         assert len([name for name in files if name.startswith(f"{APP}/_internal/gui/assets/") and name.endswith(".svg")]) == 13

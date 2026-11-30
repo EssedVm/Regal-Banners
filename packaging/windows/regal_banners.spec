@@ -12,5 +12,5 @@ analysis = Analysis(
 )
 archive = PYZ(analysis.pure)
 launcher = EXE(archive, analysis.scripts, [], exclude_binaries=True, name=APP_NAME,
-               console=False, upx=False)
+               icon=str(Path(SPECPATH) / "launcher.ico"), console=False, upx=False)
 bundle = COLLECT(launcher, analysis.binaries, analysis.datas, name=APP_NAME, upx=False)

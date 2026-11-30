@@ -1,6 +1,10 @@
-# 许可证及第三方许可声明
+# Regal Banners License
 
-《王旗》的源代码及原创图形归各自作者所有。棋子和旗帜随游戏分发，素材说明见 `_internal/gui/assets/LICENSES.md`。
+《王旗》项目贡献者以 **Creative Commons Attribution-ShareAlike 4.0 International（CC BY-SA 4.0）** 许可共享项目的源代码、文档及原创美术，包括棋子、旗帜和启动器图标。转发时请署名《王旗》（Regal Banners）项目贡献者，附上项目来源及许可链接，并注明所作修改。分发改作时须遵循相同方式共享条款。[项目来源](https://github.com/EssedVm/Regal-Banners) · [许可正文](https://creativecommons.org/licenses/by-sa/4.0/legalcode.en)
+
+## Windows 便携版第三方许可
+
+随附的第三方组件各依其原许可分发。下表中的 `_internal/` 路径以 Windows 便携 ZIP 解压后的游戏目录为基准。
 
 | 组件 | 许可和来源 |
 | --- | --- |

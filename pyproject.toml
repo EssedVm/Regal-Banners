@@ -1,13 +1,15 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "regal-banners"
-version = "0.3.0"
+version = "0.3.1"
 description = "Regal Banners desktop game and deterministic rules engine"
 readme = "README.md"
 requires-python = ">=3.12"
+license = "CC-BY-SA-4.0"
+license-files = ["LICENSE.md"]
 dependencies = []
 
 [project.optional-dependencies]

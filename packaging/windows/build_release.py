@@ -82,8 +82,9 @@ def build(source: Path, work: Path, output: Path, revision: str, timestamp: int,
         settings / "regal_banners.spec")
     bundle = frozen / APP_NAME
     run("-m", "game_app.bootstrap", "--data-dir", bundle)
-    shutil.copyfile(settings / "用户使用说明.md", bundle / "用户使用说明.md")
-    shutil.copyfile(settings / "许可证及第三方许可声明.md", bundle / "许可证及第三方许可声明.md")
+    for name in ("README.md", "LICENSE.md", "CHANGELOG.md"):
+        shutil.copyfile(source / name, bundle / name)
+    shutil.copytree(source / "docs", bundle / "docs")
     licenses = bundle / "_internal" / "licenses"
     shutil.copytree(settings / "licenses", licenses)
     shutil.copyfile(Path(sys.base_prefix) / "LICENSE.txt", licenses / "Python.txt")

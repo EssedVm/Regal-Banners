@@ -6,7 +6,7 @@
 
 ### Windows 便携版
 
-将 `Regal-Banners-0.3.0-windows-x64.zip` 完整解压到可写目录，双击 `Regal Banners/Regal Banners.exe`。随包提供运行环境，可离线游玩。首次启动前即可编辑 `config.toml` 或把插件放入 `bot/`。搬移、升级和旧数据导入见 [便携版使用说明](packaging/windows/用户使用说明.md)。
+在 Windows 11 x64 上，将 `Regal-Banners-0.3.1-windows-x64.zip` 完整解压到可写目录，双击 `Regal Banners/Regal Banners.exe`。随包提供 Python 和 Qt，可离线游玩。首次启动前即可编辑 `config.toml` 或把插件放入 `bot/`。搬移、升级和旧数据导入见 [便携版数据管理](#portable-data)。
 
 ### Python 安装
 
@@ -26,7 +26,7 @@ python -m venv .venv
 | 无 Qt 初始化 | `python -m pip install ".[app]"` | `python -m game_app.bootstrap` 或 `regal-banners-init` |
 | 独立引擎 | `python -m pip install .` | `python -m engine --help` 或 `regal-banners --help` |
 
-从构建产物安装时，用实际 wheel 路径替换 `.`，需要的扩展写在路径后的方括号内，例如 `python -m pip install "regal_banners-0.3.0-py3-none-any.whl[gui]"`。
+从构建产物安装时，用实际 wheel 路径替换 `.`，需要的扩展写在路径后的方括号内，例如 `python -m pip install "regal_banners-0.3.1-py3-none-any.whl[gui]"`。
 
 ## 快速开始
 
@@ -43,7 +43,31 @@ inspect 1
 
 这会把双方士兵移到 `e4`、`e5`，并查看首回合的公开日志。游戏的奇数回合用于移动，偶数回合用于攻击或拾旗。玩家通过交旗及使对方国王离场得分。
 
-点击右侧谱面回看已结算回合，输入 `view live` 返回实时。`save game` 保存完整对局，`load` 打开选档窗口。输入 `help` 查看全部命令，或用 `help order` 查看下令语法。[界面操作与命令](docs/GUI.md#console)
+点击右侧谱面回看已结算回合，再点同一回合或输入 `view live` 返回实时。`save game` 保存完整对局，`load` 打开选档窗口。输入 `help` 查看全部命令，或用 `help order` 查看下令语法。退出时可点击窗口关闭按钮并选择 `Yes`，也可输入 `exit`，再用 `yes` 确认。[界面操作与命令](docs/GUI.md#console)
+
+<a id="portable-data"></a>
+
+## 便携版数据管理
+
+| 文件或目录 | 用途 |
+| --- | --- |
+| `config.toml` | 编辑后在控制台运行 `config reload`。修改 `bot.directory` 后重启以扫描新目录。 |
+| `saves/` | 默认存档目录。`save game` 保存完整对局，`save position` 保存当前局面，`load` 读取。 |
+| `bot/` | 放入可信的单个 Python 插件文件后重启。输入 `bots` 查看，用 `player black <ID>` 选择。 |
+| `logs/` | `bots.log` 记录插件加载与搜索诊断。搜索失败后可用 `repeat black` 重试黑方搜索。 |
+| `docs/`、`README.md`、`CHANGELOG.md` | 规则、使用与开发文档，以及各版本变更。开发文档中的源码链接以仓库目录为基准。 |
+| `LICENSE.md` | 项目许可与便携版第三方许可声明。 |
+| `_internal/` | 运行库、程序资源与第三方许可原文。与同一版本的 EXE 一起移动。 |
+
+退出游戏后可整体搬移目录。配置中的相对路径以 `config.toml` 所在目录为基准，绝对路径仍指向原位置。配置报错时，修正控制台指出的文件再重载。程序迁移旧格式的配置时会保留 `.bak` 备份。标准新局使用当前 `[rules]` 配置，读取存档时沿用该局规则。[配置与数据目录](docs/CONFIG.md)
+
+### 升级、备份与导入
+
+1. 退出游戏，备份旧目录或其中的 `config.toml`、`bot/`、`saves/` 和 `logs/`。
+2. 将新版 ZIP 解压到新目录，复制旧数据，并用自己的配置替换新版默认模板。
+3. 启动新版核对配置、Bot 和存档。若迁移失败，可从原目录启动旧版或从备份恢复。
+
+从 Python 安装版导入时，可在资源管理器打开 `%LOCALAPPDATA%\Regal Banners`。如曾用 `--data-dir` 启动，则从指定目录取文件。若希望数据随便携目录搬移，可将配置中的绝对路径改为相对路径。
 
 <a id="build"></a>
 
@@ -69,3 +93,4 @@ python -m build
 | [ARCHITECTURE.md](docs/ARCHITECTURE.md) | 模块依赖、状态所有权、调用链、引擎接口与存档兼容。 |
 | [TESTING.md](docs/TESTING.md) | 自动化测试、桌面验收、复现示例与发行放行。 |
 | [CHANGELOG.md](CHANGELOG.md) | 各版本重要变化。 |
+| [LICENSE.md](LICENSE.md) | 项目采用 CC BY-SA 4.0，随附第三方组件依其原许可分发。 |

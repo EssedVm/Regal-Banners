@@ -1,4 +1,4 @@
 include CHANGELOG.md
 recursive-include docs *.md *.png
 recursive-include tests *.py
-recursive-include packaging/windows *.py *.spec *.txt *.md
+recursive-include packaging/windows *.py *.spec *.txt *.ico *.svg

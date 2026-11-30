@@ -12,7 +12,7 @@
 | Python 安装，Linux 默认 | 绝对 `XDG_DATA_HOME` 下的 `Regal Banners`。未设置或给出相对值时用 `~/.local/share/Regal Banners`。 |
 | Windows 便携版 | 实际运行的 `Regal Banners.exe` 所在目录。通过搬移整个解压目录切换位置。显式传入 `--data-dir` 会被拒绝。 |
 
-初始化创建 `saves/`、`bot/`、`logs/`，并在配置缺失时生成完整默认模板。三个初始目录始终按数据根创建。自定义 `save.directory` 由默认存档操作按需创建，自定义读取和 Bot 目录应先建好。外部插件诊断写入数据根下的 `logs/bots.log`。本程序随包的 SVG 等资源从安装包读取。Windows 便携目录中的默认配置和空目录在解压时即有。[路径选择](../game_app/paths.py) · [初始化](../game_app/bootstrap.py) · [便携版搬移与升级](../packaging/windows/用户使用说明.md)
+初始化创建 `saves/`、`bot/`、`logs/`，并在配置缺失时生成完整默认模板。三个初始目录始终按数据根创建。自定义 `save.directory` 由默认存档操作按需创建，自定义读取和 Bot 目录应先建好。外部插件诊断写入数据根下的 `logs/bots.log`。本程序随包的 SVG 等资源从安装包读取。Windows 便携目录中的默认配置和空目录在解压时即有。[路径选择](../game_app/paths.py) · [初始化](../game_app/bootstrap.py) · [便携版搬移与升级](../README.md#portable-data)
 
 <a id="settings"></a>
 

@@ -80,17 +80,17 @@ python packaging/windows/build_release.py
 
 构建器用锁定的 Windows wheel 创建独立环境，先构建 sdist，再从 sdist 构建 wheel。安装同批 wheel 后用 PyInstaller 的目录模式冻结 Qt、SVG 和插件工作入口，最后组装 ZIP。预先在可访问依赖的环境运行 `pip download`，带 `--only-binary=:all: --require-hashes -r packaging/windows/requirements.lock.txt -d <wheelhouse>`。离线构建时将该目录传给 `--wheelhouse`。如果 Windows 解包 Qt wheel 时触发路径长度限制，用 `--output` 选择较短的产物根目录，构建临时环境也会建在其中。
 
-默认产物在 `dist/<版本>-<提交前 12 位>/`。核对 `build.json` 的提交、Python、平台和工具依赖记录，按 `SHA256SUMS.txt` 对 ZIP、wheel、sdist 和构建记录逐个计算 SHA-256。核对 ZIP 根目录中的配置、空数据目录、使用与许可说明，以及 `_internal/` 中的运行库、SVG 和许可原文。[构建实现](../packaging/windows/build_release.py) · [锁定文件](../packaging/windows/requirements.lock.txt) · [许可声明](../packaging/windows/许可证及第三方许可声明.md)
+默认产物在 `dist/<版本>-<提交前 12 位>/`。核对 `build.json` 的提交、Python、平台和工具依赖记录，按 `SHA256SUMS.txt` 对 ZIP、wheel、sdist 和构建记录逐个计算 SHA-256。核对 ZIP 根目录中的 `README.md`、`docs/`、`CHANGELOG.md`、`LICENSE.md`、配置和空数据目录，以及 `_internal/` 中的运行库、SVG 和许可原文。在资源管理器中用小图标和大图标查看 EXE，确认均能辨认白主教和旗帜。[构建实现](../packaging/windows/build_release.py) · [锁定文件](../packaging/windows/requirements.lock.txt) · [许可声明](../LICENSE.md)
 
 在真实 Windows 桌面会话将 ZIP 路径和一个尚不存在的可写目录传给验收脚本。
 
 ```powershell
-python packaging/windows/verify_portable.py "dist/<版本-提交前12位>/Regal-Banners-0.3.0-windows-x64.zip" "C:\验收\王旗 便携"
+python packaging/windows/verify_portable.py "dist/<版本-提交前12位>/Regal-Banners-0.3.1-windows-x64.zip" "C:\验收\王旗 便携"
 ```
 
 脚本检查 ZIP、资源、许可和原生窗口，在中文含空格路径内复验配置、双真人一回合和存取档。它搬移目录并从另一工作目录启动，检查相对和绝对路径、冻结 Bot 的收录模块、搜索与超时重试，以及分目录升级、旧配置备份、迁移失败保全和重试。脚本保留验收目录供复查。[验收脚本](../packaging/windows/verify_portable.py)
 
-正式放行还需用普通用户在断网、无预装 Python 的干净 Windows 11 x64 上运行最终 ZIP。验收双击启动、离线资源、程序搬移、实际旧版数据的手动升级、失败后回退，以及新旧版并存。检查原数据的文件哈希。开发机中限制 `PATH` 的验收可用于核对冻结运行时，干净系统验收另行记录。[便携版使用说明](../packaging/windows/用户使用说明.md)
+正式放行还需用普通用户在断网、无预装 Python 的干净 Windows 11 x64 上运行最终 ZIP。验收双击启动、离线资源、程序搬移、实际旧版数据的手动升级、失败后回退，以及新旧版并存。检查原数据的文件哈希。开发机中限制 `PATH` 的验收可用于核对冻结运行时，干净系统验收另行记录。[便携版数据管理](../README.md#portable-data)
 
 ## 版本记录的追溯
 
