@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (
     QScrollArea, QSizePolicy, QTextEdit, QVBoxLayout, QWidget,
 )
 
-from engine import MAX_DEATHS, Action, Side, get_command_limit
+from engine import Action, Side, get_command_limit
 
 from . import style as s
 from .animation import Frame, build_timeline
@@ -439,7 +439,7 @@ class Window(QMainWindow):
         if shown.result is not None:
             title += f"  ·  {result_text(shown.result, shown.score)}"
         self._header.setText(title)
-        self._departures.setText(f"Departures: {shown.death_count}/{MAX_DEATHS}")
+        self._departures.setText(f"Departures: {shown.death_count}/{shown.rules.max_deaths}")
         for side in Side:
             bot = match.bot(side)
             self._players[side].setText(f"{side.title()} · {bot.name if bot is not None else 'Human'}")

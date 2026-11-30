@@ -135,12 +135,20 @@ class RuleSettings:
     piece_respawn_turns: int = 10
     max_commands: int = 8
     king_absent_penalty: int = 4
+    first_flag_turn: int = 10
+    flag_refresh_interval: int = 8
+    max_turns: int = 100
+    max_deaths: int = 64
 
     def __post_init__(self) -> None:
-        for name in ("king_respawn_turns", "piece_respawn_turns", "max_commands"):
+        for name in ("king_respawn_turns", "piece_respawn_turns", "max_commands", "flag_refresh_interval", "max_deaths"):
             value = getattr(self, name)
             if type(value) is not int or value < 1:
                 raise ValueError(f"rules.{name} must be a positive integer.")
+        if type(self.first_flag_turn) is not int or self.first_flag_turn < 0:
+            raise ValueError("rules.first_flag_turn must be a nonnegative integer.")
+        if type(self.max_turns) is not int or self.max_turns < 2:
+            raise ValueError("rules.max_turns must be an integer of at least 2.")
         if type(self.king_absent_penalty) is not int or not 0 <= self.king_absent_penalty < self.max_commands:
             raise ValueError("rules.king_absent_penalty must be a nonnegative integer below rules.max_commands.")
 

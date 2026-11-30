@@ -3,8 +3,8 @@
 from collections.abc import Mapping
 from dataclasses import replace
 
-from .models import Flag, FlagStatus, Piece, Square
-from .rules import FIRST_FLAG_TURN, FLAG_GROUPS, FLAG_REFRESH_INTERVAL, GROUP_FOR_SQUARE
+from .models import Flag, FlagStatus, Piece, RuleSettings, Square
+from .rules import FLAG_GROUPS, GROUP_FOR_SQUARE
 
 
 def ground_flags(flags: Mapping[int, Flag]) -> dict[Square, Flag]:
@@ -48,8 +48,9 @@ def pending_returns(flags: Mapping[int, Flag], pieces: Mapping[int, Piece]) -> t
 
 
 def spawned_flags(turn: int, next_flag_id: int, flags: Mapping[int, Flag],
-                  pieces: Mapping[int, Piece]) -> tuple[Flag, ...]:
-    if turn < FIRST_FLAG_TURN or (turn - FIRST_FLAG_TURN) % FLAG_REFRESH_INTERVAL:
+                  pieces: Mapping[int, Piece], rules: RuleSettings) -> tuple[Flag, ...]:
+    since_first = turn - rules.first_flag_turn
+    if since_first < 0 or since_first % rules.flag_refresh_interval:
         return ()
     latest: dict[tuple[Square, Square], Flag] = {}
     for flag in flags.values():

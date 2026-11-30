@@ -353,7 +353,8 @@ class _Turn:
             self.flags[flag.flag_id] = flag
             self.events.append(Event(EventType.FLAG_RETURNED, self.turn, flag_id=flag.flag_id,
                                      target=flag.position, flag_status=flag.status))
-        for flag in spawned_flags(self.turn + self.flag_clock_offset, self.next_flag_id, self.flags, self.pieces):
+        for flag in spawned_flags(self.turn + self.flag_clock_offset, self.next_flag_id, self.flags,
+                                  self.pieces, self.rules):
             self.flags[flag.flag_id] = flag
             self.next_flag_id += 1
             self.events.append(Event(EventType.FLAG_SPAWNED, self.turn, flag_id=flag.flag_id,
@@ -364,7 +365,7 @@ class _Turn:
             if piece.pawn_double_bonus_turn is not None and piece.pawn_double_bonus_turn <= self.turn:
                 self.pieces[piece_id] = replace(piece, pawn_double_bonus_turn=None)
         score = SideTotals(self.scores[Side.WHITE], self.scores[Side.BLACK])
-        result = evaluate_game_end(self.turn, self.death_count, score)
+        result = evaluate_game_end(self.turn, self.death_count, score, self.rules)
         if result is not None:
             self.events.append(Event(EventType.GAME_ENDED, self.turn, result=result))
         state = GameState(

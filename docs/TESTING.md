@@ -43,7 +43,7 @@ python -m engine turn start.json --white '@white.json' --black '[]' --save next.
 python -m engine replay game.json
 ```
 
-核对 `next.json` 为第 2 回合、白方士兵在 `e4`，且回放报告 `Verified 1 turns.`。在已安装环境也用 `regal-banners` 执行同一入口。改动涉及序列化时，验证当前版本局面与回放的四项规则、分组刷新历史、重放结果，以及旧版本拒绝与原件保全。公开 Python 示例见 [架构](ARCHITECTURE.md#独立引擎入口)，外部程序示例见 [Bot 接口](BOT_API.md#安装并试运行)。
+核对 `next.json` 为第 2 回合、白方士兵在 `e4`，且回放报告 `Verified 1 turns.`。在已安装环境也用 `regal-banners` 执行同一入口。改动涉及序列化时，验证当前版本局面与回放的规则参数、分组刷新历史和重放结果，同时检查格式 3 的固定参数和不支持版本的拒绝处理。公开 Python 示例见 [架构](ARCHITECTURE.md#独立引擎入口)，外部程序示例见 [Bot 接口](BOT_API.md#安装并试运行)。
 
 ## 原生桌面验收
 

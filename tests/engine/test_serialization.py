@@ -3,7 +3,7 @@ from dataclasses import replace
 
 import pytest
 
-from engine import Action as A, EventType as E, GameResult as G, RuleSettings, Side, get_command_limit, new_game, restart_from_position
+from engine import Action as A, EventType as E, GameResult as G, RuleSettings, Side, SideTotals, get_command_limit, new_game, restart_from_position
 from engine.cli import main
 from engine.serialization import (
     FORMAT_VERSION, DataFormatError, ReplayMismatchError, command_from_dict, command_to_dict, event_from_dict, event_to_dict,
@@ -57,6 +57,7 @@ def test_full_recording_from_opening_to_terminal_and_tampering(tmp_path, order):
     (lambda doc: doc["rules"].update(king_respawn_turns=0), "positive integer"),
     (lambda doc: doc["rules"].update(king_absent_penalty=8), "below rules.max_commands"),
     (lambda doc: doc["rules"].pop("max_commands"), "missing max_commands"),
+    (lambda doc: doc["rules"].pop("first_flag_turn"), "missing first_flag_turn"),
     (lambda doc: doc.update(turn=True), r"turn must be an integer"),
     (lambda doc: doc.update(death_count=1), "Invalid score or death counts"),
     (lambda doc: doc["pieces"][1].update(position="a1"), "invalid or occupied position"),
@@ -141,3 +142,79 @@ def test_snapshot_rejects_impossible_group_history(birthplaces, statuses):
     data["score"]["white"] = statuses.count("SCORED")
     with pytest.raises(DataFormatError, match="spawn square"):
         state_from_dict(data)
+
+
+@pytest.mark.parametrize("first", [0, 1])
+def test_custom_flag_clock_through_delivery_and_restart(first, order):
+    state = new_game(RuleSettings(first_flag_turn=first, flag_refresh_interval=3))
+    assert len(state.flags) == (4 if first == 0 else 0)
+    assert state_from_dict(state_to_dict(state)) == state
+    commands = {1: [order("c2", A.MOVE, "c4")], 2: [order("c2", A.PICK_FLAG)],
+                3: [order("c2", A.MOVE, "c3")], 5: [order("c2", A.MOVE, "c2")]}
+    replay = new_replay(state)
+    for turn in range(1, 6):
+        replay, result = record_turn(replay, commands.get(turn, []), [])
+        births = [e.target for e in result.events if e.kind is E.FLAG_SPAWNED]
+        assert births == (["c4", "c5", "f4", "f5"] if turn == first else [])
+    assert replay.final_state.score.white == 1
+    branch = new_replay(restart_from_position(state_from_dict(state_to_dict(replay.final_state))))
+    for turn in range(6, 8):
+        replay, original = record_turn(replay, [], [])
+        branch, restarted = record_turn(branch, [], [])
+        for result in (original, restarted):
+            births = [e.target for e in result.events if e.kind is E.FLAG_SPAWNED]
+            assert births == (["d4"] if turn == 6 + first else [])
+    assert replay_game(replay_from_dict(replay_to_dict(branch))) == branch.final_state
+
+
+def test_odd_final_turn_preserves_double_step_and_can_restart(order):
+    replay = new_replay(new_game(RuleSettings(max_turns=3, first_flag_turn=4)))
+    for commands in ([], [], [order("e2", A.MOVE, "e4")]):
+        replay, _ = record_turn(replay, commands, [])
+    after = replay_game(replay_from_dict(replay_to_dict(replay)))
+    assert after.turn == 3 and after.result is G.DRAW and not after.flags
+    assert after.en_passant_windows[0].valid_on_turn == 4
+    restarted = restart_from_position(after)
+    assert restarted.turn == 2 and restarted.en_passant_windows[0].valid_on_turn == 2
+    branch, _ = record_turn(new_replay(restarted), [], [])
+    assert len(branch.final_state.flags) == 4 and not branch.final_state.terminal
+    assert replay_game(replay_from_dict(replay_to_dict(branch))) == branch.final_state
+
+
+def test_custom_limits_can_exceed_standard_game():
+    rules = RuleSettings(max_turns=102, max_deaths=68)
+    state = replace(new_game(rules), turn=100, death_count=65, deaths_by_side=SideTotals(33, 32))
+    replay = new_replay(state)
+    for turn in range(100, 103):
+        replay, result = record_turn(replay, [], [])
+        assert result.state.terminal == (turn == 102)
+        assert state_from_dict(state_to_dict(result.state)) == result.state
+
+
+def test_departure_limit_allows_simultaneous_deaths_and_final_flag_refresh(order):
+    state = new_game(RuleSettings(max_deaths=1, first_flag_turn=2))
+    pieces = dict(state.pieces)
+    for origin, square in (("e1", "e4"), ("e8", "e5")):
+        king = state.board[origin]
+        pieces[king.piece_id] = replace(king, position=square, castling_right=False)
+    replay = new_replay(replace(state, pieces=pieces, turn=2))
+    replay, result = record_turn(replay, [order("e1", A.ATTACK, "e5")], [order("e8", A.ATTACK, "e4")])
+    after = replay_game(replay_from_dict(replay_to_dict(replay)))
+    assert after.death_count == 2 and after.score == SideTotals(1, 1)
+    assert after.turn == 2 and after.result is G.DRAW and len(after.flags) == 4
+    assert result.events[-1].kind is E.GAME_ENDED
+
+
+def test_format_three_replay_uses_its_historical_rules():
+    replay = new_replay(new_game(RuleSettings(max_commands=6)))
+    for _ in range(10):
+        replay, _ = record_turn(replay, [], [])
+    data = replay_to_dict(replay)
+    data["version"] = 3
+    for snapshot in (data["initial_state"], data["final_state"]):
+        snapshot["version"] = 3
+        for key in ("first_flag_turn", "flag_refresh_interval", "max_turns", "max_deaths"):
+            del snapshot["rules"][key]
+    loaded = replay_from_dict(data)
+    assert replay_game(loaded) == replay.final_state and len(loaded.final_state.flags) == 4
+    assert replay_to_dict(loaded)["version"] == FORMAT_VERSION

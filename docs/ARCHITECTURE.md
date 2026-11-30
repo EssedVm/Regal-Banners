@@ -64,9 +64,9 @@ flowchart LR
 
 ## 存档、兼容性与维护
 
-应用版本、规则版本、存档格式、配置格式与 Bot API 分别管理。局面和回放使用 UTF-8 JSON，信封的 `format` 分别为 `regal-banners/state` 和 `regal-banners/replay`，`version = 3`、`rules_version = "1.3"`。两端快照均记录本局四项规则。`flag_clock_offset` 和 `inherited_king_points` 保存重编号后的旗帜时间及继承的国王离场分。
+应用版本、规则版本、存档格式、配置格式与 Bot API 分别管理。局面和回放使用 UTF-8 JSON，信封的 `format` 分别为 `regal-banners/state` 和 `regal-banners/replay`，`version = 4`、`rules_version = "1.3"`。两端快照均记录本局八项规则。`flag_clock_offset` 和 `inherited_king_points` 保存重编号后的旗帜时间及继承的国王离场分。
 
-- 加载时校验当前格式及规则版本，拒绝早期版本。每组保留全部旗帜编号、状态和出生格，可还原本组刷新顺序。
+- 格式 3 的规则 1.3 存档沿用当时固定的首次刷新回合、刷新间隔和两项终局上限（10、8、100、64）；再次保存时写入格式 4。每组保留全部旗帜编号、状态和出生格，可还原本组刷新顺序。
 - `load_state()` 读取一张快照，`load_replay()` 读取回放。当前格式的读取和重放核验是两步，可用 `verify_replay()` 取得逐回合结果或用 `replay_game()` 取得核验后的最终快照。`load_recording()` 识别两类文件并返回 `Replay`。`load_verified_recording()` 一次完成识别和验证，返回 `VerifiedReplay`。单局面被包装为零回合回放。
 - `VerifiedReplay` 校验内存记录类型及首尾局面的规则不变量，再核对逐回合事件及最终状态。`Match.replace()` 接收原始 `Replay` 并验证，或采用已经取得的 `VerifiedReplay`，随后同时安装回放、重建历史、复位游标，并清除旧草稿、锁定和搜索。校验失败或确认取消时保留原正式对局。
 - 修改格式时维护 `FORMAT_VERSION`、`RULES_VERSION`、字段读取与验证，保留当前格式往返及旧版本拒绝的回归样本。保存用同目录临时文件在写完后替换目标。回放维护应同时核对 CLI 和 GUI 的校验路径。[序列化实现](../engine/serialization.py) · [回放回归](../tests/engine/test_desktop_api.py)

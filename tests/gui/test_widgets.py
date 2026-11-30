@@ -69,11 +69,13 @@ def test_first_window_uses_initialized_configuration(qt, tmp_path, monkeypatch):
     data = tmp_path / "Game Data"
     data.mkdir()
     source = data / "config.toml"
-    source.write_text('config_version = 1\n[board]\norientation = "black"\n[rules]\nking_respawn_turns = 3\n', encoding="utf-8")
+    source.write_text('config_version = 1\n[board]\norientation = "black"\n[rules]\n'
+                      'king_respawn_turns = 3\nmax_deaths = 12\nfirst_flag_turn = 0\n', encoding="utf-8")
     observed = {}
 
     def create_window(controller):
         assert controller.match.live.rules.king_respawn_turns == 3
+        assert len(controller.match.live.flags) == 4
         assert controller.config.get("board.orientation") == "black"
         assert all((data / name).is_dir() for name in ("bot", "saves", "logs"))
         window = Window(controller)
@@ -81,6 +83,7 @@ def test_first_window_uses_initialized_configuration(qt, tmp_path, monkeypatch):
         def inspect_first_window():
             observed["orientation"] = window.board.geometry_for_board().coordinate(0, 0)
             observed["assets"] = len(window.art.renderers)
+            observed["departures"] = window._departures.text()
             window._exit_approved = True
             window.close()
 
@@ -91,7 +94,7 @@ def test_first_window_uses_initialized_configuration(qt, tmp_path, monkeypatch):
     monkeypatch.setattr(entry, "Window", create_window)
     monkeypatch.chdir(tmp_path)
     assert entry.main(argv=["--data-dir", str(data)]) == 0
-    assert observed == {"orientation": "h1", "assets": 13}
+    assert observed == {"orientation": "h1", "assets": 13, "departures": "Departures: 0/12"}
 
 
 def test_real_gui_discovers_selects_and_runs_an_external_bot(qt, tmp_path, monkeypatch):

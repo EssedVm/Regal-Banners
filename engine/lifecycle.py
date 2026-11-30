@@ -2,8 +2,8 @@
 
 from dataclasses import replace
 
-from .models import FlagStatus, GameResult, GameState, Piece, PieceType, SideTotals, Square
-from .rules import DEFAULT_PROMOTION, MAX_DEATHS, MAX_TURNS, PIECE_STATS, PROMOTION_HEAL
+from .models import FlagStatus, GameResult, GameState, Piece, PieceType, RuleSettings, SideTotals, Square
+from .rules import DEFAULT_PROMOTION, PIECE_STATS, PROMOTION_HEAL
 
 
 def moved_piece(piece: Piece, target: Square) -> Piece:
@@ -53,9 +53,10 @@ def restart_from_position(state: GameState) -> GameState:
     )
 
 
-def evaluate_game_end(completed_turn: int, death_count: int, score: SideTotals) -> GameResult | None:
+def evaluate_game_end(completed_turn: int, death_count: int, score: SideTotals,
+                      rules: RuleSettings = RuleSettings()) -> GameResult | None:
     """Compare scores after a completed turn if either end threshold was reached."""
-    if completed_turn < MAX_TURNS and death_count < MAX_DEATHS:
+    if completed_turn < rules.max_turns and death_count < rules.max_deaths:
         return None
     if score.white == score.black:
         return GameResult.DRAW

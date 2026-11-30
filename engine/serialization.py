@@ -17,11 +17,11 @@ from .models import (
     InvalidCommandsError, Piece, PieceType, RuleSettings, Side, SideTotals, TurnResult,
 )
 from .rules import (
-    BOARD_SQUARES, FIRST_FLAG_TURN, FLAG_LIMIT, GROUP_FOR_SQUARE, MAX_TURNS,
+    BOARD_SQUARES, FLAG_LIMIT, GROUP_FOR_SQUARE,
     PROMOTION_TYPES, displacement, forward, in_home, new_pieces,
 )
 
-FORMAT_VERSION = 3
+FORMAT_VERSION = 4
 RULES_VERSION = "1.3"
 T = TypeVar("T")
 
@@ -198,6 +198,8 @@ def _envelope(kind: str) -> dict[str, object]:
 def _read_envelope(value: object, kind: str, fields: set[str]) -> dict[str, object]:
     raw = _object(value, kind)
     for key, expected in _envelope(kind).items():
+        if key == "version" and type(raw.get(key)) is int and raw[key] == 3:
+            continue
         if type(raw.get(key)) is not type(expected) or raw.get(key) != expected:
             raise DataFormatError(f"Unsupported {kind}.{key}: {raw.get(key)!r}; expected {expected!r}.")
     _require_keys(raw, fields | _envelope(kind).keys(), kind)
@@ -237,6 +239,11 @@ def state_from_dict(value: object) -> GameState:
     if len(pieces) != len(piece_map) or len(flags) != len(flag_map):
         raise DataFormatError("Duplicate piece or flag ID.")
     settings = _object(raw["rules"], "state.rules")
+    if raw["version"] == 3:
+        _require_keys(settings, {"king_respawn_turns", "piece_respawn_turns", "max_commands", "king_absent_penalty"},
+                      "state.rules")
+        # These were fixed rules of format 3, independent of application defaults.
+        settings = dict(settings, first_flag_turn=10, flag_refresh_interval=8, max_turns=100, max_deaths=64)
     _require_keys(settings, set(_record_fields(RuleSettings)[0]), "state.rules")
     try:
         rules = _record(RuleSettings, settings, "state.rules")
@@ -264,7 +271,7 @@ def _integer(raw: dict[str, object], key: str, prefix: str = "state") -> int:
 
 
 def _check_state(state: GameState) -> None:
-    if type(state.turn) is not int or not 1 <= state.turn <= MAX_TURNS:
+    if type(state.turn) is not int or not 1 <= state.turn <= state.rules.max_turns:
         raise DataFormatError("Turn is outside the supported range.")
     completed = state.turn if state.terminal else state.turn - 1
     if (state.flag_clock_offset < 0 or state.flag_clock_offset % 2 or state.inherited_king_points < 0
@@ -274,7 +281,7 @@ def _check_state(state: GameState) -> None:
         state.deaths_by_side.white, state.deaths_by_side.black, state.score.white, state.score.black,
     ) < 0:
         raise DataFormatError("Invalid score or death counts.")
-    if state.result is not evaluate_game_end(completed, state.death_count, state.score):
+    if state.result is not evaluate_game_end(completed, state.death_count, state.score, state.rules):
         raise DataFormatError("Game result does not match the completed turn, death count, and score.")
     original = new_pieces()
     if state.pieces.keys() != original.keys():
@@ -313,8 +320,8 @@ def _check_state(state: GameState) -> None:
     pawns: set[int] = set()
     for window in state.en_passant_windows:
         piece = state.pieces.get(window.pawn_id)
-        if (piece is None or piece.base_type is not PieceType.PAWN or window.valid_on_turn != state.turn
-                or state.turn % 2 or state.terminal or piece.position != window.landing_square
+        if (piece is None or piece.base_type is not PieceType.PAWN or window.valid_on_turn != state.next_turn
+                or state.next_turn % 2 or piece.position != window.landing_square
                 or window.skipped_square not in BOARD_SQUARES or window.landing_square not in BOARD_SQUARES
                 or displacement(window.skipped_square, window.landing_square) != (0, forward(piece.owner))
                 or window.skipped_square in skipped or window.pawn_id in pawns):
@@ -326,7 +333,7 @@ def _check_state(state: GameState) -> None:
 def _check_flags(state: GameState, completed: int) -> None:
     if (state.next_flag_id != len(state.flags) + 1 or
             any(not 0 < flag_id < state.next_flag_id for flag_id in state.flags) or
-            (state.flags and completed + state.flag_clock_offset < FIRST_FLAG_TURN)):
+            (state.flags and completed + state.flag_clock_offset < state.rules.first_flag_turn)):
         raise DataFormatError("Invalid flag history or next flag ID.")
     latest: dict[tuple[str, str], Flag] = {}
     active = 0

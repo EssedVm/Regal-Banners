@@ -4,6 +4,7 @@ from .commands import (
     get_command_limit, get_command_placements, get_legal_commands, get_piece_legal_commands,
     get_required_deployment, validate_commands, validate_draft,
 )
+from .flags import spawned_flags
 from .lifecycle import evaluate_game_end, restart_from_position
 from .models import GameResult, GameState, Observation, PieceType, RuleSettings, Side
 from .resolver import resolve_turn
@@ -18,7 +19,10 @@ __all__ = [
 
 def new_game(rules: RuleSettings = RuleSettings()) -> GameState:
     """Create the standard starting state, with turn one ready for submission."""
-    return GameState(1, new_pieces(), rules=rules)
+    pieces = new_pieces()
+    opening_flags = spawned_flags(0, 1, {}, pieces, rules)
+    return GameState(1, pieces, {flag.flag_id: flag for flag in opening_flags},
+                     next_flag_id=1 + len(opening_flags), rules=rules)
 
 
 def get_observation(state: GameState, side: Side) -> Observation:

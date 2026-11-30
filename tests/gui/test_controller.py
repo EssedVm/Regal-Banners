@@ -424,11 +424,13 @@ def test_special_target_projection_from_engine(game):
 def test_rule_edits_apply_only_to_new_standard_games(game):
     app, console, _ = game
     original = app.match.live
-    for key, value in (("king_absent_penalty", 0), ("max_commands", 1), ("king_respawn_turns", 2)):
+    for key, value in (("king_absent_penalty", 0), ("max_commands", 1), ("king_respawn_turns", 2),
+                       ("first_flag_turn", 0), ("flag_refresh_interval", 3), ("max_turns", 2), ("max_deaths", 1)):
         console.submit(f"config set rules.{key} {value}")
     assert app.match.live is original
     before = app.config.file.read_bytes()
-    for key, value in (("king_absent_penalty", 1), ("max_commands", 0), ("piece_respawn_turns", 0)):
+    for key, value in (("king_absent_penalty", 1), ("max_commands", 0), ("piece_respawn_turns", 0),
+                       ("first_flag_turn", -1), ("flag_refresh_interval", 0), ("max_turns", 1), ("max_deaths", 0)):
         console.submit(f"config set rules.{key} {value}")
         assert console.lines()[-1].tone == "error"
         assert app.config.file.read_bytes() == before
@@ -439,3 +441,4 @@ def test_rule_edits_apply_only_to_new_standard_games(game):
     console.submit("yes")
     assert app.match.live.rules == app.config.rules
     assert app.match.live.rules.max_commands == 1
+    assert len(app.match.live.flags) == 4 and app.match.live.rules.max_turns == 2

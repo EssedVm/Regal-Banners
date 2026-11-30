@@ -26,6 +26,10 @@
 | `rules.piece_respawn_turns` | `10` | 正整数。其他棋子离场到最早可部署的回合差。 |
 | `rules.max_commands` | `8` | 正整数。国王在场时每方的每回合命令上限。 |
 | `rules.king_absent_penalty` | `4` | 非负整数，须小于最大命令数。国王离场时从命令上限扣除的数量。 |
+| `rules.first_flag_turn` | `10` | 非负整数。指定首次刷新旗帜的回合末。设为 `0` 则在标准开局生成四面旗。 |
+| `rules.flag_refresh_interval` | `8` | 正整数。首次刷新后，每隔多少回合再次判定刷新。 |
+| `rules.max_turns` | `100` | 至少为 `2` 的整数。结算完该编号的回合后结束对局。 |
+| `rules.max_deaths` | `64` | 正整数。双方累计离场数达到或超过此值时，在本回合完整结算后结束对局。 |
 | `save.directory` | `"saves"` | 路径字符串。默认存档的目录，也是另存为对话框优先打开的目录。 |
 | `load.directory` | `"saves"` | 路径字符串。`load default` 打开文件对话框时的初始目录。 |
 | `bot.directory` | `"bot"` | 路径字符串。启动时扫描其中的直属 Python 插件。修改目录或插件后须重启。 |
@@ -48,6 +52,10 @@ king_respawn_turns = 5
 piece_respawn_turns = 10
 max_commands = 8
 king_absent_penalty = 4
+first_flag_turn = 10
+flag_refresh_interval = 8
+max_turns = 100
+max_deaths = 64
 
 [save]
 directory = 'saves/archive'
@@ -56,7 +64,7 @@ directory = 'saves/archive'
 speed = 2.0
 ```
 
-四项规则配置在启动标准新局或执行 `new standard` 时生效。本局采用的数值存入局面与回放；读档和 `new current` 沿用所选局面的数值。完成调整后可用 `exit` 并确认退出，配置修改已在设置成功时写入。
+`[rules]` 在启动标准新局或执行 `new standard` 时生效。本局采用的数值存入局面与回放；读档和 `new current` 沿用所选局面的数值。例如，首次设为 `0`、间隔设为 `3`，则开局生成四面旗，此后在第 3、6、9……回合末检查刷新。首次刷新回合也可以超过最大回合数，此时标准新局在首次刷新前结束。
 
 ## 修改、重载与恢复
 

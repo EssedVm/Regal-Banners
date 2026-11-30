@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from types import MappingProxyType
 
-from .models import Piece, PieceType, Side, Square
+from .models import Piece, PieceType, RuleSettings, Side, Square
 
 FILES = "abcdefgh"
 RANKS = "12345678"
@@ -16,16 +16,18 @@ BACK_RANK = (
 DEFAULT_PROMOTION = PieceType.QUEEN
 PROMOTION_TYPES = (DEFAULT_PROMOTION, PieceType.ROOK, PieceType.BISHOP, PieceType.KNIGHT)
 PROMOTION_HEAL = 3
-MAX_TURNS = 100
-MAX_DEATHS = 64
+# Defaults retained for callers that import the standard game's constants.
+_DEFAULT_RULES = RuleSettings()
+MAX_TURNS = _DEFAULT_RULES.max_turns
+MAX_DEATHS = _DEFAULT_RULES.max_deaths
 DEPLOY_PRIORITY = -2
 CASTLE_PRIORITY = 2
 PAWN_SWAP_PRIORITY = 1
 # Each pair starts with the secondary square, the first birthplace for its group.
 FLAG_GROUPS = (("c4", "d4"), ("f4", "e4"), ("c5", "d5"), ("f5", "e5"))
 GROUP_FOR_SQUARE = MappingProxyType({square: pair for pair in FLAG_GROUPS for square in pair})
-FIRST_FLAG_TURN = 10
-FLAG_REFRESH_INTERVAL = 8
+FIRST_FLAG_TURN = _DEFAULT_RULES.first_flag_turn
+FLAG_REFRESH_INTERVAL = _DEFAULT_RULES.flag_refresh_interval
 FLAG_LIMIT = len(FLAG_GROUPS)
 SCORE_PER_FLAG = 1
 SCORE_PER_KING = 1

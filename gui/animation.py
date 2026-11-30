@@ -6,7 +6,7 @@ from itertools import groupby
 from types import MappingProxyType
 
 from engine import (
-    Action, Command, Event, EventType as E, FlagStatus, GameResult, GameState, PieceType, Side,
+    Action, Command, Event, EventType as E, FlagStatus, GameResult, GameState, PieceType, RuleSettings, Side,
     SideTotals, Square, get_command_placements,
 )
 from game_session import Turn
@@ -72,6 +72,7 @@ class BoardView:
     next_turn: int
     score: SideTotals
     death_count: int
+    rules: RuleSettings
     result: GameResult | None
     pieces: Mapping[int, PieceView]
     ground_flags: frozenset[Square]
@@ -90,7 +91,8 @@ class BoardView:
         ground = frozenset(flag.position for flag in state.flags.values() if flag.status is FlagStatus.GROUND
                            and flag.position is not None)
         carriers = frozenset(flag.carrier_id for flag in state.flags.values() if flag.carrier_id is not None)
-        return cls(state.turn, state.next_turn, state.score, state.death_count, state.result, pieces, ground, carriers)
+        return cls(state.turn, state.next_turn, state.score, state.death_count, state.rules,
+                   state.result, pieces, ground, carriers)
 
     @property
     def board(self) -> dict[Square, PieceView]:
