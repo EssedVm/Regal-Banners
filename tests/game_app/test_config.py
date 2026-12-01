@@ -24,6 +24,36 @@ def test_initialization_writes_complete_comment_template(tmp_path):
     assert config.directory("bot") == tmp_path / "bot"
 
 
+def test_hotkeys_defaults_legacy_canonical_names_and_restart(tmp_path):
+    config = Config(tmp_path / "config.toml")
+    config.file.write_bytes(b"config_version = 1\n# existing settings\n")
+    config.reload()
+    expected = {"commit": "Space", "clear": "Shift", "back": "A", "forward": "D"}
+    assert tomllib.loads(default_config_toml())["hotkey"] == expected
+    for action, default in expected.items():
+        assert config.get(f"hotkey.{action}") == default
+    config.set("hotkey.commit", "return")
+    config.set("hotkey.commit", "ENTER")
+    data = config.file.read_text(encoding="utf-8")
+    assert "# existing settings" in data and tomllib.loads(data)["hotkey"] == {"commit": "Enter"}
+    restarted = Config(config.file)
+    restarted.reload()
+    assert restarted.get("hotkey.commit") == "Enter"
+
+
+@pytest.mark.parametrize("value", ['"Tab"', '"Backtab"', '"Esc"', '"escape"', '"Unknown"', '"Ctrl+A"',
+                                  '"A, D"', '""', 'false', '12', '"d"'])
+def test_bad_hotkey_reload_preserves_entire_configuration(tmp_path, value):
+    config = Config(tmp_path / "config.toml")
+    config.set("hotkey.commit", "F1")
+    data = f'[board]\norientation = "black"\n[hotkey]\ncommit = {value}\n'.encode()
+    config.file.write_bytes(data)
+    with pytest.raises(ConfigError):
+        config.reload()
+    assert config.file.read_bytes() == data and config.get("board.orientation") == "white"
+    assert config.get("hotkey.commit") == "F1"
+
+
 def test_paths_follow_toml_location_and_keep_absolute_paths(tmp_path, monkeypatch):
     config = Config(tmp_path / "other data" / "config.toml")
     config.initialize()

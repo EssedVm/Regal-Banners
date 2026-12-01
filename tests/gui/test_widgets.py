@@ -9,9 +9,10 @@ pytest.importorskip("PySide6")
 if sys.platform.startswith("linux") and not (os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY")):
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QPoint, QPointF, Qt, QTimer
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt, QTimer
+from PySide6.QtGui import QKeyEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QApplication, QDialog, QLineEdit, QMessageBox, QVBoxLayout, QWidget
 
 from engine import Action, Flag, FlagStatus, PieceType, Side, SideTotals, new_game
 from game_app.config import Config
@@ -389,3 +390,247 @@ def test_arrow_lanes_separate_shared_intervals_only():
 def test_window_closes_after_dialog_yes(window, qt):
     QTimer.singleShot(0, lambda: qt.activeModalWidget().button(QMessageBox.StandardButton.Yes).click())
     assert window.close() and window._closed
+
+
+def active_game(window):
+    window.activateWindow()
+    QApplication.processEvents()
+    assert QTest.qWaitForWindowActive(window)
+
+
+def keypress(window, key, *, repeat=False, modifiers=Qt.KeyboardModifier.NoModifier, text=""):
+    event = QKeyEvent(QEvent.Type.KeyPress, key, modifiers, text, repeat)
+    QApplication.sendEvent(window.focusWidget(), event)
+
+
+def test_hotkeys_share_console_dispatch_and_live_checks(window, monkeypatch):
+    active_game(window)
+    key = Qt.Key
+    command(window, "order e2 e4")
+    QTest.keyClick(window.input, key.Key_Tab)
+    submitted = []
+    submit = window.console.submit
+
+    def track(text):
+        submitted.append(text)
+        submit(text)
+
+    monkeypatch.setattr(window.console, "submit", track)
+    QTest.keyPress(window.board, key.Key_Shift)
+    assert not window.app.match.draft() and submitted == ["order clear"]
+    keypress(window, key.Key_Shift, repeat=True)
+    QTest.keyRelease(window.board, key.Key_Shift)
+    QTest.keyClick(window.board, key.Key_F10)
+    keypress(window, key.Key_A, modifiers=Qt.KeyboardModifier.ControlModifier)
+    QTest.keyPress(window.board, key.Key_Space)
+    keypress(window, key.Key_Space, repeat=True)
+    QTest.keyRelease(window.board, key.Key_Space)
+    assert window.app.editor is Side.BLACK
+    QTest.keyClick(window.board, key.Key_A)
+    assert window.app.match.cursor == 0
+    QTest.keyClick(window.board, key.Key_Space)
+    rejected = window.console.lines()[-1]
+    assert rejected.tone == "error" and window.app.match.cursor == 0
+    submit("commit")
+    assert window.console.lines()[-1] == rejected
+    QTest.keyClick(window.board, key.Key_D)
+    assert window.app.editor is Side.BLACK
+    assert submitted == ["order clear", "commit", "back", "commit", "forward"]
+
+
+def test_tab_mouse_focus_and_unsubmitted_text(window):
+    active_game(window)
+    key = Qt.Key
+    assert window.input.hasFocus()
+    QTest.keyClicks(window.input, "a d")
+    QTest.keyClick(window.input, key.Key_Shift)
+    window.app.config.set("animation.enabled", "true")
+    command_text = window.input.text()
+    click(window, "e2")
+    assert window.input.hasFocus() and command_text == "a d"
+    QTest.keyPress(window.input, key.Key_Tab)
+    keypress(window, key.Key_Tab, repeat=True)
+    QTest.keyRelease(window.board, key.Key_Tab)
+    click(window, "e4")
+    window.refresh()
+    assert window.board.hasFocus() and len(window.app.match.draft()) == 1
+    QTest.keyClick(window.board, key.Key_Tab)
+    assert window.input.hasFocus() and window.input.text() == command_text
+    for target in (window.bench, window.output.viewport(), window.sidebar, window.record.viewport()):
+        QTest.mouseClick(target, LEFT)
+        assert not window.input.hasFocus()
+        QTest.mouseClick(window.prompt, LEFT)
+        assert window.input.hasFocus()
+    QTest.keyClick(window.input, key.Key_Tab)
+    QTest.mouseClick(window.input, LEFT)
+    assert window.input.hasFocus() and window.input.text() == command_text
+    assert window.app.match.cursor is None and window.app.editor is Side.WHITE
+
+
+def test_capture_consumes_keys_mouse_repeats_and_persists(window):
+    active_game(window)
+    key = Qt.Key
+    config = window.app.config
+    original = config.file.read_bytes()
+    window.input.setText("config set hotkey.commit")
+    QTest.keyPress(window.input, key.Key_Return)
+    assert "Press a key to bind to 'commit'. Esc to cancel." in window.output.toPlainText()
+    keypress(window, key.Key_Return, repeat=True)
+    QTest.keyRelease(window.input, key.Key_Return)
+    click(window, "e2")
+    assert window.gestures.selected is None
+    for invalid, message in ((key.Key_Tab, "reserved"), (key.Key_D, "bound to both"),
+                             (key.Key_unknown, "single key")):
+        keypress(window, invalid, text="d")
+        assert message in window.console.lines()[-1].text and window.hotkeys.action == "commit"
+        assert window.input.text() == "" and config.file.read_bytes() == original
+    QTest.keyPress(window.focusWidget(), key.Key_Return)
+    keypress(window, key.Key_Return, repeat=True)
+    QTest.keyRelease(window.focusWidget(), key.Key_Return)
+    assert "changed from Space to Enter" in window.console.lines()[-1].text
+    assert window.input.hasFocus() and window.hotkeys.action is None
+    assert window.app.editor is Side.WHITE and config.get("hotkey.commit") == "Enter"
+    restarted = Config(config.file)
+    restarted.initialize()
+    assert restarted.get("hotkey.commit") == "Enter"
+    QTest.keyClick(window.input, key.Key_Tab)
+    QTest.keyClick(window.board, key.Key_Space)
+    assert window.app.editor is Side.WHITE
+    QTest.keyClick(window.board, key.Key_Enter)
+    assert window.app.editor is Side.BLACK
+    command_text = "config set hotkey.commit"
+    window.console.submit(command_text)
+    QTest.keyClick(window.board, key.Key_Return)
+    assert window.board.hasFocus() and window.app.editor is Side.BLACK
+    assert "changed from Enter to Enter" in window.console.lines()[-1].text
+
+
+def test_hotkey_reload_reset_and_failed_changes(window, monkeypatch):
+    active_game(window)
+    key = Qt.Key
+    config = window.app.config
+    command(window, "config set hotkey.back F2")
+    QTest.keyClick(window.input, key.Key_Tab)
+    config.file.write_text('[hotkey]\nback = "F3"\n', encoding="utf-8")
+    window.console.submit("config reload")
+    QTest.keyClick(window.board, key.Key_F2)
+    assert window.app.match.cursor is None
+    QTest.keyClick(window.board, key.Key_F3)
+    assert window.app.match.cursor == 0
+    QTest.keyClick(window.board, key.Key_D)
+    window.console.submit("config reset hotkey.back")
+    window.console.submit("config set hotkey.forward F4")
+    window.console.submit("config reset all")
+    window.console.submit("yes")
+    original = config.file.read_bytes()
+    with monkeypatch.context() as patch:
+        def fail(*args, **kwargs):
+            raise PermissionError(13, "write failed")
+        patch.setattr(config, "_replace", fail)
+        window.console.submit("config set hotkey.back")
+        QTest.keyClick(window.board, key.Key_F5)
+        assert "Access denied" in window.console.lines()[-1].text and config.file.read_bytes() == original
+        QTest.keyClick(window.board, key.Key_Escape)
+    assert window.board.hasFocus() and "cancelled" in window.console.lines()[-1].text
+    config.file.write_text('[hotkey]\nback = "d"\n', encoding="utf-8")
+    window.console.submit("config reload")
+    assert "bound to both" in window.console.lines()[-1].text
+    QTest.keyClick(window.board, key.Key_F5)
+    assert window.app.match.cursor is None
+    QTest.keyClick(window.board, key.Key_A)
+    assert window.app.match.cursor == 0
+    QTest.keyClick(window.board, key.Key_D)
+    assert window.app.match.cursor is None
+
+
+@pytest.mark.parametrize("console_mode", [True, False])
+def test_deactivation_and_modal_restore_input_mode(window, qt, console_mode):
+    active_game(window)
+    key = Qt.Key
+    if not console_mode:
+        QTest.keyClick(window.input, key.Key_Tab)
+    original = window.app.config.file.read_bytes()
+    for modal in (False, True):
+        window.console.submit("config set hotkey.commit")
+        assert window.hotkeys.action == "commit"
+        other = QDialog(window) if modal else QWidget()
+        if modal:
+            other.setModal(True)
+        layout = QVBoxLayout(other)
+        first, second = QLineEdit(), QLineEdit()
+        layout.addWidget(first)
+        layout.addWidget(second)
+        other.show()
+        other.activateWindow()
+        qt.processEvents()
+        assert QTest.qWaitForWindowActive(other)
+        assert window.hotkeys.action is None
+        first.setFocus()
+        QTest.keyClick(first, key.Key_Tab)
+        QTest.keyClicks(second, "a d")
+        assert second.hasFocus() and second.text() == "a d"
+        other.close()
+        active_game(window)
+        assert window.input.hasFocus() == console_mode
+        assert window.app.editor is Side.WHITE and window.app.config.file.read_bytes() == original
+        assert window.hotkeys.action is None
+
+
+@pytest.mark.parametrize("confirm", [Qt.Key.Key_Space, Qt.Key.Key_Return, Qt.Key.Key_Enter])
+def test_promotion_keyboard_cycle_and_restore_game_focus(window, confirm):
+    active_game(window)
+    state = new_game()
+    pawn = state.board["a2"]
+    pieces = dict(state.pieces) | {pawn.piece_id: replace(pawn, position="a6", has_moved_since_deploy=True)}
+    window.app.match.new(replace(state, turn=11, pieces=pieces))
+    window.refresh()
+    QTest.keyClick(window.input, Qt.Key.Key_Tab)
+    click(window, "a6")
+    click(window, "a7")
+    panel = window.promotion
+    assert panel.hasFocus() and panel.selected == 0
+    QTest.keyClick(panel, Qt.Key.Key_A)
+    for index in (1, 2, 3, 0, 1):
+        QTest.keyClick(panel, Qt.Key.Key_Tab)
+        assert panel.hasFocus() and panel.selected == index
+    chosen = panel.choices[1]
+    QTest.keyClick(panel, confirm)
+    assert not panel.isVisible() and window.board.hasFocus()
+    assert window.app.match.draft() == (chosen,) and window.app.match.cursor is None
+
+
+def test_minimizing_cancels_capture_and_restoring_keeps_draft_text(window, qt):
+    active_game(window)
+    window.input.setText("inspect flags")
+    config = window.app.config
+    original = config.file.read_bytes()
+    window.console.submit("config set hotkey.commit")
+    window.showMinimized()
+    qt.processEvents()
+    assert not window.hotkeys.available() and window.hotkeys.action is None
+    window.showNormal()
+    active_game(window)
+    assert window.input.hasFocus() and window.input.text() == "inspect flags"
+    assert config.file.read_bytes() == original
+    assert "cancelled" in window.output.toPlainText() or "cancelled" in window.console.lines()[-1].text
+
+
+def test_saved_binding_dispatches_in_fresh_window(window):
+    active_game(window)
+    command(window, "config set hotkey.commit")
+    QTest.keyClick(window.input, Qt.Key.Key_F6)
+    config = Config(window.app.config.file)
+    config.initialize()
+    fresh = Window(Controller(Match(), config))
+    try:
+        fresh.show()
+        active_game(fresh)
+        assert fresh.input.hasFocus()
+        QTest.keyClick(fresh.input, Qt.Key.Key_Tab)
+        QTest.keyClick(fresh.board, Qt.Key.Key_Space)
+        assert fresh.app.editor is Side.WHITE
+        QTest.keyClick(fresh.board, Qt.Key.Key_F6)
+        assert fresh.app.editor is Side.BLACK
+    finally:
+        fresh._exit_approved = True
+        fresh.close()

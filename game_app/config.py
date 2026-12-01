@@ -15,6 +15,7 @@ from tomlkit.toml_document import TOMLDocument
 from engine import RuleSettings
 
 from ._config_files import configuration_lock, publish_new, replace_retaining, replace_windows
+from .hotkeys import HOTKEYS, key_name
 from .paths import APP_NAME, BOT_DIRECTORY, SAVES_DIRECTORY
 
 CONFIG_VERSION = 1
@@ -33,6 +34,11 @@ class Setting:
     description: str
 
     def parse(self, key: str, value: object, *, text: bool = False) -> ConfigValue:
+        if self.kind == "hotkey":
+            try:
+                return key_name(value)
+            except ValueError as error:
+                raise ConfigError(f"{key}: {error}") from error
         try:
             if self.kind == "path" and isinstance(value, str) and value.strip() and "\0" not in value:
                 path = Path(value).expanduser()
@@ -91,6 +97,8 @@ SETTINGS = MappingProxyType({
     "board.history_orders": Setting("boolean", True, "Show order markers when browsing history."),
     "board.tooltips": Setting("boolean", True, "Show piece information when hovering."),
     "console.history_limit": Setting("positive integer", 1000, "Maximum retained input commands per console audience."),
+    **{f"hotkey.{action}": Setting("hotkey", default, f"Single key for the '{command}' command.")
+       for action, (default, command) in HOTKEYS.items()},
 })
 
 
@@ -173,6 +181,12 @@ class Config:
                     key = f"{section}.{name}"
                     values[key] = self._setting(key).parse(key, value)
             self._rules(values)
+            assigned = {}
+            for action in HOTKEYS:
+                key = values[f"hotkey.{action}"]
+                if key in assigned:
+                    raise ConfigError(f"{key} is bound to both '{assigned[key]}' and '{action}'.")
+                assigned[key] = action
         except ValueError as error:
             raise ConfigError(f"{self.file}: {error}") from error
         return values, legacy

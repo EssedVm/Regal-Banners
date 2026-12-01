@@ -9,6 +9,7 @@ from typing import Callable
 
 from engine import DEFAULT_PROMOTION, PROMOTION_TYPES, Action, Command, PieceType, Side
 from game_app.config import display
+from game_app.hotkeys import HOTKEYS
 from game_session import MatchError
 
 from .controller import Controller
@@ -117,7 +118,7 @@ COMMANDS = {
     "load": CommandSpec("load", "load [default|browse]", "Validate and load a saved file.",
                         "Default opens the configured directory. Requires confirmation after validation.", "load"),
     "config": CommandSpec("configure", "config | config get <key> | config set <key> <value>\n"
-                          "       config reset <key|all> | config reload", "Read or change local settings.",
+                          "       config set hotkey.<action> | config reset <key|all> | config reload", "Read or change local settings.",
                           "No arguments lists all settings. Quote paths containing spaces. Reset all requires confirmation.", "config set animation.speed 2.0"),
     "help": CommandSpec("help", "help [command]", "Show command help.",
                         "Defaults to all commands. No confirmation.", "help order"),
@@ -133,10 +134,12 @@ class Line:
 
 class Console:
     def __init__(self, controller: Controller, choose: Callable[[str, str], Path | None],
-                 exit_confirmed: Callable[[], str] | None = None) -> None:
+                 exit_confirmed: Callable[[], str] | None = None,
+                 bind_hotkey: Callable[[str], str] | None = None) -> None:
         self.app = controller
         self.choose = choose
         self.exit_confirmed = exit_confirmed
+        self.bind_hotkey = bind_hotkey
         self._logs = {audience: deque() for audience in (None, *Side)}
         self._sequence = 0
         controller.notify = self.write
@@ -478,6 +481,13 @@ class Console:
                 key = key.lower()
                 config.set(key, value)
                 return f"{key} = {display(config.get(key))}"
+            case "set", [key]:
+                section, _, action = key.lower().partition(".")
+                if section != "hotkey" or action not in HOTKEYS:
+                    raise UsageError
+                if self.bind_hotkey is None:
+                    raise MatchError("No application window is attached.")
+                return self.bind_hotkey(action)
             case "reset", [key]:
                 key = key.lower()
                 if key == "all":

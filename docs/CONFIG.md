@@ -41,6 +41,10 @@
 | `board.history_orders` | `true` | 布尔值。观察历史时显示该回合已公开的命令标记。 |
 | `board.tooltips` | `true` | 布尔值。悬停时显示棋子信息。 |
 | `console.history_limit` | `1000` | 正整数。公共区和两方的私密区各有这一输入历史上限，每区总记录条目还受 `max(30, 4 × history_limit)` 限制。 |
+| `hotkey.commit` | `"Space"` | 单键。提交当前方草稿。 |
+| `hotkey.clear` | `"Shift"` | 单键。清空当前方草稿。 |
+| `hotkey.back` | `"A"` | 单键。向后浏览历史。 |
+| `hotkey.forward` | `"D"` | 单键。向前浏览历史。 |
 
 路径项使用非空白且无空字符（NUL）的字符串，允许普通相对路径、绝对路径与 `~`。相对路径以配置文件所在目录为基准。版本化 TOML 在 Windows 上拒绝 `C:Archive` 与 `\Archive` 这样的部分锚定路径。含反斜杠的 Windows 路径在 TOML 中可用单引号字面量，在控制台中用双引号括住含空格的参数。布尔选项使用 `true` 或 `false`，数值在 TOML 中直接写入。控制台对布尔和朝向的文字取值允许大小写混用。[取值校验与模板](../game_app/config.py)
 
@@ -62,11 +66,27 @@ directory = 'saves/archive'
 
 [animation]
 speed = 2.0
+
+[hotkey]
+commit = "Space"
+clear = "Shift"
+back = "A"
+forward = "D"
 ```
 
 `[rules]` 在启动标准新局或执行 `new standard` 时生效。本局采用的数值存入局面与回放；读档和 `new current` 沿用所选局面的数值。例如，首次设为 `0`、间隔设为 `3`，则开局生成四面旗，此后在第 3、6、9……回合末检查刷新。首次刷新回合也可以超过最大回合数，此时标准新局在首次刷新前结束。
 
 ## 修改、重载与恢复
+
+快捷键使用英文键名字符串。支持 A–Z、0–9、可打印的 ASCII 标点、F1–F35，以及下列名称。字母和名称忽略大小写，写入使用规范形式。主键盘和小键盘回车均为 `Enter`，读取时也接受 `Return`；`Control` 是 `Ctrl` 的别名。
+
+- 空格及修饰键：`Space`、`Shift`、`Ctrl`、`Alt`、`Meta`、`AltGr`。
+- 编辑及导航：`Backspace`、`Delete`、`Insert`、`Home`、`End`、`Left`、`Right`、`Up`、`Down`、`PageUp`、`PageDown`。
+- 其他键：`CapsLock`、`NumLock`、`ScrollLock`、`Pause`、`Print`、`Menu`。
+
+`Tab` 和 `Esc` 保留。每个操作必须有一个独占的单键，组合键、多段序列和数字 ID 均无效。将操作绑定回自身当前键有效。旧配置缺少整表或个别项时使用默认值；冲突检查包含这些补入的默认值。
+
+例如，输入 `config set hotkey.commit` 后按回车，或直接输入 `config set hotkey.commit Enter`。设置、重载及重置成功后，下一次按键即使用新绑定。单项重置若会与其他操作冲突，也会报错。交换两个绑定可在文件中同时编辑两项，再用 `config reload` 一次加载。校验或写入失败时继续使用原有绑定。[GUI 操作](GUI.md#快捷键与输入焦点)
 
 1. 手工编辑后保存，再在控制台输入 `config reload`。配置文件整体验证成功后才切换内存值。未知字段、节、格式版本或非法值会报出原因。运行中沿用上一次有效配置，首次启动失败时 GUI 使用默认设置并在控制台提示。
 2. 用 `config set <key> <value>` 或 `config reset <key>` 修改文件中的对应项。全量重置用 `config reset all`，按提示确认。TOML Kit 局部编辑保留手写注释和排版。如果磁盘版本已改，先结束外部编辑，再重载并重试。棋盘和控制台在刷新时用新配置，动画参数在创建下一次过渡时取得，Bot 目录由启动时的扫描读取。

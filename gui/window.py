@@ -17,6 +17,7 @@ from .animation import Frame, build_timeline
 from .board import Board, Gestures, Offboard
 from .console import Console
 from .controller import Controller
+from .hotkeys import HotkeyManager
 from .record import notation, result_text, title_for_turn
 
 
@@ -58,6 +59,10 @@ class ConsoleInput(QLineEdit):
             self.setText(self._typed if self._history_index == len(history) else history[self._history_index])
             return
         super().keyPressEvent(event)
+        if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            # QLineEdit may propagate Return after emitting returnPressed. The
+            # command it just submitted may already have armed key capture.
+            event.accept()
 
 
 class Ghost(QWidget):
@@ -95,11 +100,11 @@ class Ghost(QWidget):
 class Promotion(QWidget):
     """Captures the entire client area so an outside click cannot place an order."""
 
-    def __init__(self, parent: QWidget, artwork: s.Artwork, controller: Controller, restore_focus) -> None:
+    def __init__(self, parent: QWidget, artwork: s.Artwork, controller: Controller) -> None:
         super().__init__(parent)
         self.art = artwork
         self.app = controller
-        self.restore_focus = restore_focus
+        self.previous_focus = None
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.choices = ()
         self.point = QPoint()
@@ -107,6 +112,8 @@ class Promotion(QWidget):
         self.hide()
 
     def open(self, point, choices) -> None:
+        self.previous_focus = self.window().focusWidget()
+        self.selected = 0
         self.choices = choices
         self.point = self.parentWidget().mapFromGlobal(point)
         self.armed = None
@@ -119,7 +126,9 @@ class Promotion(QWidget):
         self.choices = ()
         self.armed = None
         self.hide()
-        self.restore_focus()
+        if self.previous_focus is not None:
+            self.previous_focus.setFocus()
+        self.previous_focus = None
 
     def panel(self) -> QRectF:
         width, height = s.PROMOTION_CELL * len(self.choices), s.PROMOTION_CELL
@@ -147,6 +156,8 @@ class Promotion(QWidget):
         side = self.app.match.live.pieces[self.choices[0].piece_id].owner
         for index, command in enumerate(self.choices):
             cell = s.PROMOTION_CELL
+            if index == self.selected:
+                painter.fillRect(QRectF(panel.x() + index * cell + 2, panel.y() + 2, cell - 4, cell - 4), s.SELECTED)
             self.art.piece(painter, QRectF(panel.x() + index * cell + 4, panel.y() + 4, cell - 8, cell - 8),
                            side, command.promotion)
 
@@ -162,9 +173,23 @@ class Promotion(QWidget):
             self.app.mouse_order(choice)
         event.accept()
 
+    def focusNextPrevChild(self, forward: bool) -> bool:
+        if not self.choices:
+            return super().focusNextPrevChild(forward)
+        self.selected = (self.selected + (1 if forward else -1)) % len(self.choices)
+        self.update()
+        return True
+
     def keyPressEvent(self, event) -> None:
+        if event.isAutoRepeat():
+            event.accept()
+            return
         if event.key() == Qt.Key.Key_Escape:
             self.dismiss()
+        elif event.key() in (Qt.Key.Key_Space, Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            choice = self.choices[self.selected]
+            self.dismiss()
+            self.app.mouse_order(choice)
         event.accept()
 
 
@@ -183,6 +208,7 @@ class Window(QMainWindow):
         self.setCentralWidget(self.root)
         self.gestures = Gestures(self.app, self._redraw, self._ghost, self._promote)
         self.board = Board(self.app, self.art, self.gestures)
+        self.board.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self.board.setAccessibleName("Game board")
         self.gestures.board = self.board
         self.offboards = {side: Offboard(self.app, self.art, self.gestures, side) for side in Side}
@@ -205,7 +231,9 @@ class Window(QMainWindow):
         self.record.itemClicked.connect(self._select_record)
         self._build()
         self.ghost = Ghost(self.root, self.art, self.app)
-        self.promotion = Promotion(self.root, self.art, self.app, self.input.setFocus)
+        self.promotion = Promotion(self.root, self.art, self.app)
+        self.hotkeys = HotkeyManager(self)
+        self.console.bind_hotkey = self.hotkeys.start
         self._scope = None
         self._lines = ()
         self._record_key = None
@@ -278,7 +306,7 @@ class Window(QMainWindow):
             if side is Side.BLACK:
                 bench_layout.addSpacing(10)
 
-        console = QFrame(objectName="console")
+        console = self.console_panel = QFrame(objectName="console")
         console.setMinimumHeight(122)
         console.setMaximumHeight(183)
         console_layout = QVBoxLayout(console)
@@ -291,7 +319,7 @@ class Window(QMainWindow):
         console_layout.addLayout(line)
         left_layout.addWidget(console, 0)
 
-        sidebar = QFrame(objectName="sidebar")
+        sidebar = self.sidebar = QFrame(objectName="sidebar")
         sidebar.setMinimumWidth(190)
         sidebar.setMaximumWidth(285)
         sidebar.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Expanding)
@@ -319,6 +347,7 @@ class Window(QMainWindow):
         return bar
 
     def _choose_file(self, operation: str, mode: str) -> Path | None:
+        self.hotkeys.cancel()
         mask = "Regal Banners JSON (*.json);;All files (*)"
         if operation == "load":
             start = self.app.config.directory("load") if mode == "default" else Path.home()
@@ -346,6 +375,7 @@ class Window(QMainWindow):
         self.ghost.position(piece_id, point, int(self.board.geometry_for_board().cell * s.PIECE_SCALE))
 
     def _promote(self, point, choices) -> None:
+        self.hotkeys.cancel()
         self.board.hide_hover()
         for area in self.offboards.values():
             area.hide_hover()
@@ -503,6 +533,7 @@ class Window(QMainWindow):
         return "Exiting Regal Banners."
 
     def closeEvent(self, event) -> None:
+        self.hotkeys.cancel()
         self._timer.stop()
         if not self._exit_approved:
             yes, no = QMessageBox.StandardButton.Yes, QMessageBox.StandardButton.No
@@ -518,5 +549,6 @@ class Window(QMainWindow):
                 self._timer.start()
                 return
         self._closed = True
+        self.hotkeys.detach()
         self.app.close()
         super().closeEvent(event)
