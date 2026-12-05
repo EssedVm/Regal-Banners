@@ -6,7 +6,7 @@
 
 ### Windows 便携版
 
-在 Windows 11 x64 上，将 `Regal-Banners-0.3.1-windows-x64.zip` 完整解压到可写目录，双击 `Regal Banners/Regal Banners.exe`。随包提供 Python 和 Qt，可离线游玩。首次启动前即可编辑 `config.toml` 或把插件放入 `bot/`。搬移、升级和旧数据导入见 [便携版数据管理](#portable-data)。
+在 Windows 11 x64 上，将 `Regal-Banners-0.4.0-windows-x64.zip` 完整解压到可写目录，双击 `Regal Banners/Regal Banners.exe`。随包提供 Python 和 Qt，可离线游玩。首次启动前即可编辑 `config.toml` 或把插件放入 `bot/`。搬移、升级和旧数据导入见 [便携版数据管理](#portable-data)。
 
 ### Python 安装
 
@@ -26,7 +26,7 @@ python -m venv .venv
 | 无 Qt 初始化 | `python -m pip install ".[app]"` | `python -m game_app.bootstrap` 或 `regal-banners-init` |
 | 独立引擎 | `python -m pip install .` | `python -m engine --help` 或 `regal-banners --help` |
 
-从构建产物安装时，用实际 wheel 路径替换 `.`，需要的扩展写在路径后的方括号内，例如 `python -m pip install "regal_banners-0.3.1-py3-none-any.whl[gui]"`。
+从构建产物安装时，用实际 wheel 路径替换 `.`，需要的扩展写在路径后的方括号内，例如 `python -m pip install "regal_banners-0.4.0-py3-none-any.whl[gui]"`。
 
 ## 快速开始
 
