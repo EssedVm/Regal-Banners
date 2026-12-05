@@ -71,7 +71,7 @@ class _Turn:
         self.death_count = state.death_count
         self.next_flag_id = state.next_flag_id
         self.flag_clock_offset = state.flag_clock_offset
-        self.inherited_king_points = state.inherited_king_points
+        self.scored_flag_baseline = state.scored_flag_baseline
         self.windows = list(state.en_passant_windows)
         self.events: list[Event] = []
         self.command_results: list[CommandResult] = []
@@ -373,7 +373,7 @@ class _Turn:
             rules=self.rules, pieces=self.pieces, flags=self.flags, score=score, death_count=self.death_count,
             deaths_by_side=SideTotals(self.deaths[Side.WHITE], self.deaths[Side.BLACK]), next_flag_id=self.next_flag_id,
             en_passant_windows=tuple(window for window in self.windows if window.valid_on_turn > self.turn), result=result,
-            flag_clock_offset=self.flag_clock_offset, inherited_king_points=self.inherited_king_points,
+            flag_clock_offset=self.flag_clock_offset, scored_flag_baseline=self.scored_flag_baseline,
         )
         return TurnResult(state, tuple(self.events), tuple(self.command_results))
 

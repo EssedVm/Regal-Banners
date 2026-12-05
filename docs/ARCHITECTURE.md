@@ -1,6 +1,6 @@
 # 程序架构
 
-《王旗》使用确定性规则引擎。真人和 Bot 都提交 `Command`，同一回合的两份完整提交基于同一开始快照。正式局面只在开局、读档、悔棋或结算时由会话更新，界面从会话读取并呈现。规则语义见 [形式化规则 v1.3](RULES.md)。
+《王旗》使用确定性规则引擎。真人和 Bot 都提交 `Command`，同一回合的两份完整提交基于同一开始快照。正式局面只在开局、读档、悔棋或结算时由会话更新，界面从会话读取并呈现。规则语义见 [形式化规则 v1.4](RULES.md)。
 
 ## 模块和依赖
 
@@ -23,7 +23,7 @@ flowchart LR
 | `engine/__init__.py`、`api.py`、`models.py` | 包级导出、公开的规则查询入口、不可变的局面与命令类型，以及 `TurnResult` 和结构化事件。 |
 | `engine/commands.py`、`rules.py` | 结构合法性、单条候选、集合约束和预定落点，以及棋种属性、几何形状和规则常量。 |
 | `engine/resolver.py`、`lifecycle.py`、`flags.py` | 同级快照、确定性结算、命令结果和事件。生命周期处理棋子离场、部署、升变、终局和从局面重开，旗帜模块维护旗帜状态与刷新。 |
-| `engine/serialization.py`、`cli.py` | 版本化 JSON 局面、回放、类型校验及重放验证。调试 CLI 使用引擎接口独立运行。 |
+| `engine/serialization.py`、`cli.py` | TOML 存档与重放验证。`notation.py` 编解码局面和命令，`integrity.py` 计算摘要，`state_codec.py` 校验状态并提供内部字典。调试 CLI 使用引擎接口独立运行。 |
 | `game_session/match.py`、`bots.py` | `Match` 管理对局、历史、提交、玩家和 Bot 任务。`bots.py` 定义 Qt 无关的注册表和搜索类型。 |
 | `game_app/paths.py`、`bootstrap.py`、`config.py`、`_config_files.py` | 选择数据根、初始化目录和配置、校验 TOML、迁移和安全发布配置文件。 |
 | `game_app/bot_plugins.py`、`bot_protocol.py`、`bot_worker.py`、`launch.py` | 探测可信单文件插件，监督工作进程，验证本地消息，执行工厂或搜索。冻结入口分流 GUI 和工作进程。 |
@@ -64,12 +64,9 @@ flowchart LR
 
 ## 存档、兼容性与维护
 
-应用版本、规则版本、存档格式、配置格式与 Bot API 分别管理。局面和回放使用 UTF-8 JSON，信封的 `format` 分别为 `regal-banners/state` 和 `regal-banners/replay`，`version = 4`、`rules_version = "1.3"`。两端快照均记录本局八项规则。`flag_clock_offset` 和 `inherited_king_points` 保存重编号后的旗帜时间及继承的国王离场分。
+统一存档使用 TOML，以规则 1.4、八项规则、完整起始快照、双方逐回合命令及可选整局校验摘要组成。`save position` 写零回合，`save game` 写真实对局历史。旧版 JSON 磁盘格式已停止支持。Bot 消息、CLI 命令数组及调试用事件字典继续使用 JSON。[协议与示例](SAVE_FORMAT.md)
 
-- 格式 3 的规则 1.3 存档沿用当时固定的首次刷新回合、刷新间隔和两项终局上限（10、8、100、64）；再次保存时写入格式 4。每组保留全部旗帜编号、状态和出生格，可还原本组刷新顺序。
-- `load_state()` 读取一张快照，`load_replay()` 读取回放。当前格式的读取和重放核验是两步，可用 `verify_replay()` 取得逐回合结果或用 `replay_game()` 取得核验后的最终快照。`load_recording()` 识别两类文件并返回 `Replay`。`load_verified_recording()` 一次完成识别和验证，返回 `VerifiedReplay`。单局面被包装为零回合回放。
-- `VerifiedReplay` 校验内存记录类型及首尾局面的规则不变量，再核对逐回合事件及最终状态。`Match.replace()` 接收原始 `Replay` 并验证，或采用已经取得的 `VerifiedReplay`，随后同时安装回放、重建历史、复位游标，并清除旧草稿、锁定和搜索。校验失败或确认取消时保留原正式对局。
-- 修改格式时维护 `FORMAT_VERSION`、`RULES_VERSION`、字段读取与验证，保留当前格式往返及旧版本拒绝的回归样本。保存用同目录临时文件在写完后替换目标。回放维护应同时核对 CLI 和 GUI 的校验路径。[序列化实现](../engine/serialization.py) · [回放回归](../tests/engine/test_desktop_api.py)
+`load_verified_recording` 在后台恢复正式起点，用同一回合开始棋盘解析两侧命令，每回合调用一次规则结算，校验可选摘要后返回 `VerifiedReplay`。`Match.replace` 用这些结果同时安装记录和展示历史。内存调用方自行构造的 `Replay` 仍须重算核对。加载错误或拒绝确认会保留原对局。
 
 ## 独立引擎入口
 

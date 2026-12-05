@@ -6,7 +6,6 @@ import pytest
 from engine import Action, Command, Side
 from engine.serialization import (
     DataFormatError, RecordedTurn, Replay, ReplayMismatchError, VerifiedReplay, new_replay, record_turn,
-    replay_from_dict, replay_to_dict,
 )
 from game_session import Bot, BotRegistry, Match, MatchError
 
@@ -108,7 +107,7 @@ def test_replace_rejects_fields_that_cannot_round_trip(match, field, error):
                        for event in turn.events)
         invalid = replace(replay, turns=(replace(turn, events=events),))
     with pytest.raises(DataFormatError, match=error):
-        replay_from_dict(replay_to_dict(invalid))
+        VerifiedReplay(invalid)
 
     match.commit()
     match.commit()

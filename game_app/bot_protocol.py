@@ -5,10 +5,10 @@ from dataclasses import asdict
 from pathlib import Path
 
 from engine import Observation, Side, get_observation
-from engine.serialization import command_from_dict, command_to_dict, state_from_dict, state_to_dict
+from engine.state_codec import command_from_dict, command_to_dict, state_from_dict, state_to_dict
 from game_session import SearchParameter
 
-BOT_API_VERSION = 1
+BOT_API_VERSION = 2
 WORKER_ARGUMENT = "--bot-worker"
 MAX_FRAME = 256 * 1024
 MAX_SOURCE = 1024 * 1024

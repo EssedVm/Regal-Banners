@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "regal-banners"
-version = "0.3.2"
+version = "0.4.0"
 description = "Regal Banners desktop game and deterministic rules engine"
 readme = "README.md"
 requires-python = ">=3.12"

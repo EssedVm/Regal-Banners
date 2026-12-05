@@ -25,7 +25,7 @@ def test_portable_check_rejects_native_library_without_its_notice(tmp_path, monk
     with ZipFile(bundle, "w") as archive:
         for name in ("bot/", "saves/", "logs/", "Regal Banners.exe", "config.toml", "README.md", "LICENSE.md",
                      "CHANGELOG.md", "docs/ARCHITECTURE.md", "docs/BOT_API.md", "docs/CONFIG.md",
-                     "docs/GUI.md", "docs/RULES.md", "docs/TESTING.md", "_internal/licenses/Python.txt",
+                     "docs/SAVE_FORMAT.md", "docs/GUI.md", "docs/RULES.md", "docs/TESTING.md", "_internal/licenses/Python.txt",
                      f"_internal/{binary}"):
             archive.writestr(f"Regal Banners/{name}", "placeholder")
         for index in range(13):

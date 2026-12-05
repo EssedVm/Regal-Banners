@@ -107,7 +107,7 @@ def test_real_gui_discovers_selects_and_runs_an_external_bot(qt, tmp_path, monke
         'config_version = 1\n[bot]\ndirectory = "players"\n[animation]\nenabled = false\n', encoding="utf-8",
     )
     (bots / "fixture.py").write_text(
-        'from engine import Action, Command\nfrom game_session import Bot\nBOT_API_VERSION = 1\n'
+        'from engine import Action, Command\nfrom game_session import Bot\nBOT_API_VERSION = 2\n'
         'def search(request):\n'
         '    if request.observation.state.turn == 1:\n'
         '        pawn = request.observation.state.board["e7"]\n'

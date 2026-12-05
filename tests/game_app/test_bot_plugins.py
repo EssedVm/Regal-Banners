@@ -17,7 +17,7 @@ GOOD = """
 from engine import Action, Command, Side
 from game_session import Bot
 
-BOT_API_VERSION = 1
+BOT_API_VERSION = 2
 
 def search(request):
     observation = request.observation
@@ -59,11 +59,11 @@ def test_discovery_is_ordered_and_each_failure_is_isolated(tmp_path, monkeypatch
     plugin(tmp_path, "01.py", GOOD)
     plugin(tmp_path, "02.py", GOOD.replace("External test fixture", "Duplicate"))
     plugin(tmp_path, "03.py", GOOD.replace("fixture", "reserved"))
-    plugin(tmp_path, "04.py", "BOT_API_VERSION = 2")
-    plugin(tmp_path, "05.py", "BOT_API_VERSION = 1\n(")
-    plugin(tmp_path, "06.py", "BOT_API_VERSION = 1\nimport regal_dependency_does_not_exist")
+    plugin(tmp_path, "04.py", "BOT_API_VERSION = 0")
+    plugin(tmp_path, "05.py", "BOT_API_VERSION = 2\n(")
+    plugin(tmp_path, "06.py", "BOT_API_VERSION = 2\nimport regal_dependency_does_not_exist")
     plugin(tmp_path, "07.py", GOOD.replace("return Bot(", "return dict("))
-    plugin(tmp_path, "08.py", "BOT_API_VERSION = 1\nfrom time import sleep\nsleep(60)")
+    plugin(tmp_path, "08.py", "BOT_API_VERSION = 2\nfrom time import sleep\nsleep(60)")
     plugin(tmp_path, "09.py", GOOD.replace('"fixture"', '"second"'))
     (tmp_path / "subfolder").mkdir()
     plugin(tmp_path / "subfolder", "hidden.py", GOOD.replace('"fixture"', '"hidden"'))

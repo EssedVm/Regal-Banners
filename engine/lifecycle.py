@@ -47,7 +47,7 @@ def restart_from_position(state: GameState) -> GameState:
     return replace(
         state, turn=turn, pieces=pieces, death_count=0, deaths_by_side=SideTotals(), result=None,
         flag_clock_offset=state.flag_clock_offset + shift,
-        inherited_king_points=state.score.white + state.score.black - scored,
+        score=SideTotals(), scored_flag_baseline=scored,
         en_passant_windows=tuple(replace(window, valid_on_turn=turn)
                                  for window in state.en_passant_windows if window.valid_on_turn == next_turn),
     )

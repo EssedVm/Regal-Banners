@@ -1,4 +1,3 @@
-import json
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -8,9 +7,9 @@ from time import monotonic, sleep
 
 import pytest
 
-from engine import Action, Command, Flag, FlagStatus, Side, SideTotals, new_game
+from engine import Action, Command, Flag, FlagStatus, RuleSettings, Side, SideTotals, new_game
 from engine import serialization
-from engine.serialization import load_replay, load_state, new_replay, record_turn, replay_to_dict
+from engine.serialization import load_replay, load_state, new_replay, record_turn, save_replay
 from game_app.config import Config
 from game_session import Bot, BotRegistry, Match, SearchParameter
 from gui.animation import BoardView, timeline_for_turn
@@ -113,6 +112,10 @@ def test_required_deploy_once_per_stage(game):
     console.submit("commit")
     console.submit("commit")
     assert app.match.live.board["e1"].piece_id == king.piece_id
+    console.submit("save game")
+    saved, = app.config.directory("save").glob("game_*.toml")
+    assert "#5@e1" in saved.read_text(encoding="utf-8")
+    assert load_replay(saved) == app.match.replay
 
 
 def test_history_confirmation_scopes_and_round_rebasing(game):
@@ -160,11 +163,11 @@ def test_save_position_and_game_restore_distinct_positions(game, tmp_path):
     console.submit("save game")
     console.submit("save")
     saves = app.config.directory("save")
-    position, = saves.glob("position_*.json")
-    games = sorted(saves.glob("game_*.json"))
+    position, = saves.glob("position_*.toml")
+    games = sorted(saves.glob("game_*.toml"))
     assert len(games) == 2 and load_state(position) == replay.initial_state
     assert load_replay(games[0]) == replay
-    browse = tmp_path / "Space Folder.json"
+    browse = tmp_path / "Space Folder.toml"
     choices.append(browse)
     console.submit("save game browse")
     assert load_replay(browse) == replay
@@ -172,7 +175,7 @@ def test_save_position_and_game_restore_distinct_positions(game, tmp_path):
     console.submit("order a2")
     pending = app.match.draft()
     assert len(pending) == 1
-    bad = tmp_path / "broken.json"
+    bad = tmp_path / "broken.toml"
     bad.write_text("garbage", encoding="utf-8")
     choices.append(bad)
     console.submit("load browse")
@@ -208,9 +211,8 @@ def test_score_replay_loads_for_log_history_and_animation(game, tmp_path, monkey
         pawn.piece_id: replace(pawn, position="c3", has_moved_since_deploy=True),
     }, flags={1: Flag(1, "c4", FlagStatus.CARRIED, carrier_id=pawn.piece_id)}, next_flag_id=2)
     replay, result = record_turn(new_replay(start), (Command(pawn.piece_id, Action.MOVE, "c2"),), ())
-    data = replay_to_dict(replay)
-    path = tmp_path / "Scored game.json"
-    path.write_text(json.dumps(data), encoding="utf-8")
+    path = tmp_path / "Scored game.toml"
+    save_replay(replay, path)
 
     verified_turns = []
     resolve_turn = serialization.resolve_turn
@@ -234,6 +236,36 @@ def test_score_replay_loads_for_log_history_and_animation(game, tmp_path, monkey
     axis = timeline_for_turn(turn)
     assert axis.sample(0, reverse=True).shown == BoardView.from_state(app.match.live)
     assert axis.sample(axis.duration, reverse=True).shown == BoardView.from_state(start)
+    console.submit("config set animation.enabled true")
+    console.submit("view 16")
+    assert app.transition is not None and app.match.shown == start
+    console.submit("save position")
+    saved, = app.config.directory("save").glob("position_*.toml")
+    assert load_state(saved) == start
+    console.submit("new current")
+    console.submit("yes")
+    assert app.match.live.score == SideTotals() and app.match.live.scored_flag_baseline == 0
+    assert app.match.live.flags == start.flags and not app.match.turns
+
+
+def test_loaded_terminal_position_navigation(game, tmp_path):
+    app, console, choices = game
+    replay = new_replay(new_game(RuleSettings(max_turns=2)))
+    for _ in range(2):
+        replay, _ = record_turn(replay, (), ())
+    terminal = replay.final_state
+    path = tmp_path / "terminal.toml"
+    save_replay(new_replay(terminal), path)
+    choices.append(path)
+    console.submit("load")
+    wait_for(lambda: app.confirmation is not None, app)
+    console.submit("yes")
+    for request, cursor in (("view first", 0), ("view last", 0), ("view 2", 0), ("forward", None), ("back", 0)):
+        console.submit(request)
+        assert app.match.shown == terminal and app.match.cursor == cursor
+    console.submit("new current")
+    console.submit("yes")
+    assert not app.match.live.terminal and app.match.live.turn == 1 and not app.match.turns
 
 
 def test_config_validation_atomic_and_recovery(game):
@@ -281,7 +313,7 @@ def test_load_during_reverse_animation_replaces_only_after_confirmation(game, tm
     console.submit("order e2 e4")
     console.submit("commit")
     console.submit("commit")
-    game_file = tmp_path / "Earlier game.json"
+    game_file = tmp_path / "Earlier game.toml"
     app.save("game", game_file)
     expected = app.match.replay
     console.submit("config set animation.enabled true")

@@ -170,7 +170,7 @@ class GameState:
     en_passant_windows: tuple[EnPassantWindow, ...] = ()
     result: GameResult | None = None
     flag_clock_offset: int = 0
-    inherited_king_points: int = 0
+    scored_flag_baseline: int = 0
     rules: RuleSettings = RuleSettings()
 
     def __post_init__(self) -> None:

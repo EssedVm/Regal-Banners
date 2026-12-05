@@ -270,7 +270,7 @@ class Controller:
             name = f"{kind}_{datetime.now():%Y-%m-%d_%H%M%S}"
             suffix = 0
             while True:
-                path = directory / (f"{name}_{suffix}.json" if suffix else f"{name}.json")
+                path = directory / (f"{name}_{suffix}.toml" if suffix else f"{name}.toml")
                 try:
                     path.touch(exist_ok=False)
                     break

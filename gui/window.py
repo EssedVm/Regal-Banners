@@ -348,16 +348,16 @@ class Window(QMainWindow):
 
     def _choose_file(self, operation: str, mode: str) -> Path | None:
         self.hotkeys.cancel()
-        mask = "Regal Banners JSON (*.json);;All files (*)"
+        mask = "Regal Banners TOML (*.toml);;All files (*)"
         if operation == "load":
             start = self.app.config.directory("load") if mode == "default" else Path.home()
             filename, _ = QFileDialog.getOpenFileName(self, "Load a position or game", str(start), mask)
         else:
             directory = self.app.config.directory("save")
             start = directory if directory.is_dir() else Path.home()
-            dialog = QFileDialog(self, f"Save {operation}", str(start / f"{operation}.json"), mask)
+            dialog = QFileDialog(self, f"Save {operation}", str(start / f"{operation}.toml"), mask)
             dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptSave)
-            dialog.setDefaultSuffix("json")
+            dialog.setDefaultSuffix("toml")
             filename = dialog.selectedFiles()[0] if dialog.exec() else ""
         return Path(filename) if filename else None
 

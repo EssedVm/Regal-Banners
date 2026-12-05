@@ -1,6 +1,6 @@
 # 《王旗》形式化规则说明
 
-**版本：** 1.3
+**版本：** 1.4
 
 **规则性质：** 双人、完全信息、同步秘密下令、确定性结算  
 **适用对象：** 人类玩家、程序 Bot、Python 游戏引擎及对局回放系统
@@ -29,7 +29,7 @@
 | 士兵 | P | 4 | 2 | 1 | 8 |
 
 1. 每枚棋子具有永久的唯一 `piece_id`、所属方、**基础类型**、**当前类型**、当前耐久、耐久上限、棋盘位置或离场状态及复活资格回合。
-2. 同一种棋子的每一个实例独立计算耐久。耐久降到 **0 或以下**即离场；溢出伤害不产生附加效果。
+2. 同一种棋子的每一个实例独立计算耐久。耐久降到 **0 或以下**即离场；溢出伤害不产生附加效果。离场快照及伤害事件的剩余耐久均为 0。
 3. 棋子不会自然恢复耐久；**没有休整、治疗或主动放旗命令**。合法部署后，棋子按基础类型恢复满耐久。
 4. 士兵升变只改变当前类型和临时耐久上限；它的永久身份、基础类型、所属方及部署行不变。
 5. 所有棋子均可按 §8.2 拾取旗帜，每枚棋子最多携带 **1 面**旗帜。携旗时的移动和攻击分别适用 §5.2 和 §6.1。
@@ -279,16 +279,21 @@ GameState:
   rules: RuleSettings                # 两类复活时间、命令上限与惩罚、旗帜刷新时机、两项终局上限
   turn: int                          # 从 1 开始的全局回合
   score[WHITE, BLACK]: int
+  deaths_by_side[WHITE, BLACK]: int
   death_count: int
   pieces: dict[piece_id, Piece]
   flags: dict[flag_id, Flag]
   next_flag_id: int
-  terminal: bool
+  flag_clock_offset: int              # 非负偶数，补偿重编号的刷旗时钟
+  scored_flag_baseline: int           # 本局开始计分前已得分旗数
+  en_passant_windows: tuple[EnPassantWindow, ...]
+  terminal: bool                     # 派生：result 非空
   result: WHITE | BLACK | DRAW | NONE
 
 Piece:
   piece_id: int
   owner: WHITE | BLACK
+  initial_square: square
   base_type: K | Q | R | B | N | P
   current_type: K | Q | R | B | N | P
   position: square | NONE
@@ -316,8 +321,10 @@ Command:
   piece_id: int
   action: MOVE | ATTACK | PICK_FLAG | DEPLOY | CASTLE | PAWN_SWAP
   target: square | NONE              # PAWN_SWAP 指未携旗士兵的回合开始格
-  promotion: Q | R | B | N | NONE
+  promotion: Q | R | B | N | NONE    # 六类命令均可携带；未触发升变仍保留原参数
 ```
+
+进行中 `turn` 为待结算回合，终局为刚完成的回合。`next_turn = turn + int(terminal)`，已完成边界为 `next_turn - 1`。回合类型由编号奇偶决定。`new current` 继承所选正式局面的棋子、旗帜及规则，按下一回合奇偶重新编号为 1 或 2，迁移相对计时，清零双方比分和离场统计，清除终局。此时以全部已得分旗数设置基准。以后交付的旗（含重开前生成的旗）正常得分。
 
 ### 必须满足的状态不变量
 
@@ -327,7 +334,7 @@ Command:
 - 在场棋子的当前耐久满足 `1 ≤ hp ≤ max_hp`；离场棋子的 `position = NONE`。
 - 同一出生组最多存在一面未得分旗。按编号查看一组的生成历史，出生格从次要格开始，两格交替。
 - 未升变的棋子，其当前类型等于基础类型；升变棋子的基础类型必为士兵。
-- 总离场次数只增不减；比分只增不减。
+- 同一局内比分及离场数非负且只增不减。总离场数 D 等于两方离场数之和。若得分旗数为 F、历史基准为 B、双方总分为 S，则 0 ≤ B ≤ F，且 0 ≤ S − (F − B) ≤ D。
 - 相同起始状态和相同双方命令集合，必须产生**完全相同**的下一状态与事件日志（忽略纯展示顺序时也须有固定排序规则）。
 
 ## 14. 必测边界案例
@@ -362,4 +369,4 @@ Command:
 
 ---
 
-**实现原则：** 游戏逻辑应作为独立于图形界面及 Bot 的纯状态转换核心，实现 `resolve_turn(state, white_commands, black_commands) -> (next_state, events)`。真人、随机 Bot、搜索 Bot 只负责提供命令，不得改变结算规则。
+**实现原则：** 游戏逻辑应作为独立于图形界面及 Bot 的纯状态转换核心，实现 `resolve_turn(state, white_commands, black_commands) -> TurnResult(state, events, command_results)`。真人、随机 Bot、搜索 Bot 只负责提供命令，不得改变结算规则。

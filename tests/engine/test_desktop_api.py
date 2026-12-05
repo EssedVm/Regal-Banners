@@ -1,14 +1,12 @@
 from dataclasses import replace
 
-import pytest
-
 from engine import (
     Action, Command, FlagStatus, Side, SideTotals, ValidationCode, get_command_placements,
     new_game, resolve_turn, restart_from_position, validate_commands, validate_draft,
 )
 from engine.models import EventType
 from engine.serialization import (
-    DataFormatError, new_replay, record_turn, replay_from_dict, replay_game, replay_to_dict,
+    new_replay, record_turn, load_state, save_replay,
     state_from_dict, state_to_dict,
 )
 
@@ -41,7 +39,7 @@ def test_restart_preserves_first_flag_attempt_and_period():
     assert spawned == [(4, ["c4", "c5", "f4", "f5"])]
 
 
-def test_restart_after_score_migrates_clocks_and_retains_compatible_replay(order, piece_id):
+def test_restart_after_score_migrates_clocks_and_retains_compatible_replay(order, piece_id, tmp_path):
     by_turn = {
         1: (order("c2", Action.MOVE, "c4"),), 12: (order("c2", Action.PICK_FLAG),),
         13: (order("c2", Action.MOVE, "c3"),), 15: (order("c2", Action.MOVE, "c2"),),
@@ -63,7 +61,8 @@ def test_restart_after_score_migrates_clocks_and_retains_compatible_replay(order
     assert restarted.turn == 2
     assert restarted.flags == source.flags and restarted.next_flag_id == source.next_flag_id
     assert any(flag.status is FlagStatus.SCORED for flag in restarted.flags.values())
-    assert restarted.score == source.score and restarted.death_count == 0
+    assert restarted.score == SideTotals() and restarted.death_count == 0
+    assert restarted.scored_flag_baseline == 2
     assert restarted.pieces[piece_id("e8")].available_turn == 6
     assert restarted.pieces[piece_id("g1")].available_turn <= restarted.turn
     assert restarted.en_passant_windows[0].valid_on_turn == 2
@@ -71,7 +70,8 @@ def test_restart_after_score_migrates_clocks_and_retains_compatible_replay(order
     assert state_from_dict(state_to_dict(restarted)) == restarted
     replay, result = record_turn(new_replay(restarted), (), ())
     assert [event.target for event in result.events if event.kind is EventType.FLAG_SPAWNED] == ["c4"]
-    assert replay_game(replay_from_dict(replay_to_dict(replay))) == result.state
+    save_replay(replay, tmp_path / "branch.toml")
+    assert load_state(tmp_path / "branch.toml") == result.state
 
 
 def test_restart_terminal_snapshot_uses_next_turn():
@@ -82,14 +82,3 @@ def test_restart_terminal_snapshot_uses_next_turn():
     assert (state.turn, state.next_turn, restarted.turn, restarted.flag_clock_offset) == (100, 101, 1, 100)
     assert not restarted.terminal and restarted.flags == state.flags
     assert state_from_dict(state_to_dict(restarted)) == restarted
-
-
-@pytest.mark.parametrize(("version", "rules"), [(1, "1.1"), (2, "1.2")])
-def test_reject_pre_grouped_flag_recordings(version, rules):
-    document = replay_to_dict(new_replay())
-    for item in (document, document["initial_state"], document["final_state"]):
-        item.update(version=version, rules_version=rules)
-    with pytest.raises(DataFormatError, match="Unsupported replay.version"):
-        replay_from_dict(document)
-    with pytest.raises(DataFormatError, match="Unsupported state.version"):
-        state_from_dict(document["final_state"])

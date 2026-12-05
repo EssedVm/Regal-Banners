@@ -8,7 +8,11 @@ from engine import (
     get_legal_commands, get_required_deployment, new_game, resolve_turn, validate_commands,
 )
 from engine.rules import GROUP_FOR_SQUARE, between
-from engine.serialization import command_to_dict, new_replay, record_turn, replay_game, state_from_dict, state_to_dict
+from engine.notation import decode_position, encode_position
+from engine.serialization import (
+    command_to_dict, load_verified_recording, new_replay, record_turn, replay_game, save_replay,
+    state_from_dict, state_to_dict,
+)
 
 
 def sample_submission(state, side, rng):
@@ -80,9 +84,10 @@ def check_invariants(before, result):
 
 
 @pytest.mark.parametrize("seed", [0, 7, 29, 42, 124, 177, 309, 1001])
-def test_seeded_full_games_preserve_invariants_and_replay(seed):
+def test_seeded_full_games_preserve_invariants_and_replay(seed, tmp_path):
     rng = random.Random(seed)
     replay = new_replay(new_game())
+    results = []
     assert replay.final_state.score == SideTotals()
     while not replay.final_state.terminal:
         state = replay.final_state
@@ -91,9 +96,11 @@ def test_seeded_full_games_preserve_invariants_and_replay(seed):
         try:
             before = state_to_dict(state)
             replay, result = record_turn(replay, white, black)
+            results.append(result)
             assert resolve_turn(state, white[::-1], black[::-1]) == result
             assert state_to_dict(state) == before
             assert state_from_dict(state_to_dict(result.state)) == result.state
+            assert decode_position(encode_position(result.state), state.rules) == result.state
             check_invariants(state, result)
         except (AssertionError, ValueError) as error:
             payload = {"seed": seed, "turn": state.turn, "starting_state": state_to_dict(state),
@@ -101,6 +108,10 @@ def test_seeded_full_games_preserve_invariants_and_replay(seed):
                        "black_commands": [command_to_dict(command) for command in black]}
             raise AssertionError(f"Failing turn inputs: {json.dumps(payload)}") from error
     assert replay_game(replay) == replay.final_state
+    path = tmp_path / "game.toml"
+    save_replay(replay, path)
+    loaded = load_verified_recording(path)
+    assert loaded.replay == replay and loaded.results == tuple(results)
     assert not get_legal_commands(replay.final_state, Side.WHITE)
     with pytest.raises(InvalidCommandsError):
         resolve_turn(replay.final_state, [], [])

@@ -48,7 +48,7 @@ def test_initializer_and_repeated_invocation_preserve_user_data(tmp_path):
     assert f"config_version = {CONFIG_VERSION}" in paths.config_file.read_text(encoding="utf-8")
     modified = b'config_version = 1\n[board]\norientation = "black" # by player\n'
     paths.config_file.write_bytes(modified)
-    existing = paths.saves_dir / "existing.json"
+    existing = paths.saves_dir / "existing.toml"
     existing.write_text("saved", encoding="utf-8")
     subprocess.run(args, cwd=tmp_path, env=env, check=True, capture_output=True)
     assert paths.config_file.read_bytes() == modified and existing.read_text(encoding="utf-8") == "saved"

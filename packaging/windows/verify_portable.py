@@ -2,7 +2,6 @@
 
 import argparse
 import ctypes
-import json
 import os
 import shutil
 import stat
@@ -15,6 +14,10 @@ from time import monotonic, sleep
 from zipfile import ZipFile
 
 from _licenses import check_native_licenses
+
+# Use the matching checkout to independently verify the frozen application saves.
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from engine.serialization import load_state
 
 
 APP = "Regal Banners"
@@ -126,15 +129,11 @@ def latest_save(root: Path, window, *, newer_than=(), directory: Path | None = N
     while monotonic() < deadline:
         command(window, "save game")
         sleep(0.2)
-        paths = [path for path in destination.glob("*.json") if path not in known and path.stat().st_size]
+        paths = [path for path in destination.glob("game_*.toml") if path not in known and path.stat().st_size]
         if paths:
             path = max(paths, key=lambda path: path.stat().st_mtime_ns)
-            return path, json.loads(path.read_text(encoding="utf-8"))
+            return path, load_state(path)
     raise AssertionError("No new save reached the configured path.")
-
-
-def board_positions(game):
-    return {piece["position"] for piece in game["final_state"]["pieces"] if piece["position"] is not None}
 
 
 def extract(bundle: Path, directory: Path) -> Path:
@@ -142,7 +141,7 @@ def extract(bundle: Path, directory: Path) -> Path:
         files = set(archive.namelist())
         for name in ("bot/", "saves/", "logs/", f"{APP}.exe", "config.toml", "README.md",
                      "LICENSE.md", "CHANGELOG.md", "docs/ARCHITECTURE.md", "docs/BOT_API.md",
-                     "docs/CONFIG.md", "docs/GUI.md", "docs/RULES.md", "docs/TESTING.md",
+                     "docs/SAVE_FORMAT.md", "docs/CONFIG.md", "docs/GUI.md", "docs/RULES.md", "docs/TESTING.md",
                      "_internal/licenses/Python.txt"):
             assert f"{APP}/{name}" in files, name
         check_native_licenses({name.removeprefix(f"{APP}/") for name in files if name.startswith(f"{APP}/")})
@@ -173,7 +172,7 @@ def verify(bundle: Path, workspace: Path) -> None:
         command(window, "order e7 e5")
         command(window, "commit")
         local, game = latest_save(root, window)
-        assert game["final_state"]["turn"] == 2 and {"e4", "e5"} <= board_positions(game)
+        assert game.turn == 2 and {"e4", "e5"} <= game.board.keys()
         command(window, f'config set save.directory "{absolute_saves}"')
         eventually(lambda: tomllib.loads(config.read_text(encoding="utf-8"))["save"]["directory"] == str(absolute_saves),
                    "absolute save directory being written")
@@ -187,7 +186,7 @@ def verify(bundle: Path, workspace: Path) -> None:
     with launch(root, workdir) as (_, window):
         eventually(lambda: len(log_file.read_bytes()) > len(before), "Bot registration after moving the directory")
         _, saved = latest_save(root, window, directory=absolute_saves)
-        assert saved["final_state"]["turn"] == 1
+        assert saved.turn == 1
         command(window, "config reset save.directory")
         eventually(lambda: tomllib.loads((root / "config.toml").read_text(encoding="utf-8"))["save"]["directory"] == "saves",
                    "relative save directory being restored")
@@ -199,7 +198,7 @@ def verify(bundle: Path, workspace: Path) -> None:
         command(window, "commit")
         eventually(lambda: "timed out" in log_file.read_text(encoding="utf-8"), "the frozen worker's hard timeout")
         stalled, game = latest_save(root, window, newer_than=(root / "saves" / local.name,))
-        assert game["final_state"]["turn"] == 1
+        assert game.turn == 1
         command(window, "depth black 1")
         command(window, "repeat black")
         saves = [root / "saves" / local.name, stalled]
@@ -208,10 +207,10 @@ def verify(bundle: Path, workspace: Path) -> None:
             path, saved = latest_save(root, window, newer_than=saves)
             saves.append(path)
             sleep(0.25)
-            return saved if saved["final_state"]["turn"] == 2 else None
+            return saved if saved.turn == 2 else None
 
         game = eventually(recovered, "the retried Bot round")
-        assert game["final_state"]["turn"] == 2 and {"e4", "e5"} <= board_positions(game)
+        assert game.turn == 2 and {"e4", "e5"} <= game.board.keys()
     print("Moved directory, frozen plugin imports and search, timeout and retry passed.", flush=True)
 
     updated = extract(bundle, workspace / "升级到 新目录")
@@ -235,8 +234,8 @@ def verify(bundle: Path, workspace: Path) -> None:
         assert len(list(updated.glob("config.toml.bak*"))) == 1
         copied = updated / "saves" / local.name
         _load(process, window, copied)
-        _, game = latest_save(updated, window, newer_than=tuple((updated / "saves").glob("*.json")))
-        assert game["final_state"]["turn"] == 2 and {"e4", "e5"} <= board_positions(game)
+        _, game = latest_save(updated, window, newer_than=tuple((updated / "saves").glob("game_*.toml")))
+        assert game.turn == 2 and {"e4", "e5"} <= game.board.keys()
     assert (root / "config.toml").read_bytes() == old_config
     assert not any(workdir.iterdir())
     print("Separate-directory upgrade, failed migration preservation, backup reuse and native load passed.", flush=True)

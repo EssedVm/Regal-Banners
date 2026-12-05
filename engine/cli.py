@@ -8,7 +8,7 @@ from typing import Sequence
 from . import Command, GameState, InvalidCommandsError, Side, get_legal_commands, get_observation, new_game
 from .serialization import (
     DataFormatError, ReplayMismatchError, command_from_dict, command_to_dict, event_to_dict,
-    load_replay, load_state, new_replay, record_turn, replay_game, save_replay, save_state,
+    load_replay, load_state, new_replay, record_turn, save_replay, save_state,
 )
 
 
@@ -60,7 +60,7 @@ def _parser() -> argparse.ArgumentParser:
         turn.add_argument(f"--{side}", required=True, help="JSON array or @path to a command array")
     turn.add_argument("--save", type=Path, help="write the next state")
     turn.add_argument("--record", type=Path, help="create or extend a replay file")
-    verify = commands.add_parser("replay", help="verify all recorded events and the final state")
+    verify = commands.add_parser("replay", help="reconstruct the recording and verify its optional history hash")
     verify.add_argument("recording", type=Path)
     verify.add_argument("--save", type=Path, help="write the verified final state")
     return parser
@@ -92,11 +92,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif args.task == "turn":
             if args.save is not None and args.record is not None and args.save.resolve() == args.record.resolve():
                 parser.error("--save and --record require different paths")
-            state = load_state(args.state)
+            source = load_replay(args.state)
+            state = source.final_state
             replay = new_replay(state)
             if args.record is not None and args.record.exists():
-                replay = load_replay(args.record)
-                if replay_game(replay) != state:
+                replay = source if args.state.resolve() == args.record.resolve() else load_replay(args.record)
+                if replay.final_state != state:
                     raise ReplayMismatchError("The recording does not end at the supplied snapshot.")
             replay, result = record_turn(replay, _commands(args.white), _commands(args.black))
             state = result.state
@@ -105,7 +106,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(json.dumps([event_to_dict(event) for event in result.events], indent=2))
         else:
             replay = load_replay(args.recording)
-            state = replay_game(replay)
+            state = replay.final_state
             print(f"Verified {len(replay.turns)} turns.")
 
         if args.save is not None:

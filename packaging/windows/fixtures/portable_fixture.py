@@ -19,7 +19,7 @@ import typing
 from engine import Action, Command, Side
 from game_session import Bot, SearchParameter
 
-BOT_API_VERSION = 1
+BOT_API_VERSION = 2
 
 
 def search(request):

@@ -7,7 +7,7 @@ from engine import Action as A, EventType as E, GameResult as G, RuleSettings, S
 from engine.cli import main
 from engine.serialization import (
     FORMAT_VERSION, DataFormatError, ReplayMismatchError, command_from_dict, command_to_dict, event_from_dict, event_to_dict,
-    load_replay, load_state, new_replay, record_turn, replay_from_dict, replay_game, replay_to_dict,
+    load_replay, load_state, new_replay, record_turn, replay_game,
     save_replay, save_state, state_from_dict, state_to_dict,
 )
 
@@ -18,7 +18,7 @@ def test_state_command_and_event_round_trips_preserve_transient_data(tmp_path, o
     assert command_from_dict(json.loads(json.dumps(command_to_dict(command)))) == command
     replay, result = record_turn(replay, [command], [])
     assert result.state.en_passant_windows
-    path = tmp_path / "对局.json"
+    path = tmp_path / "对局.toml"
     save_state(result.state, path)
     assert load_state(path) == result.state
     for event in result.events:
@@ -36,7 +36,7 @@ def test_full_recording_from_opening_to_terminal_and_tampering(tmp_path, order):
     replay, _ = record_turn(replay, [order("e2", A.ATTACK, "d5")], [order("d7", A.ATTACK, "e4")])
     while not replay.final_state.terminal:
         replay, _ = record_turn(replay, [], [])
-    path = tmp_path / "replay.json"
+    path = tmp_path / "replay.toml"
     save_replay(replay, path)
     loaded = load_replay(path)
     assert loaded == replay and len(loaded.turns) == 100
@@ -73,20 +73,20 @@ def test_state_decoder_rejects_malformed_documents(edit, message):
 
 
 def test_invalid_json_and_replay_versions_are_reported(tmp_path):
-    path = tmp_path / "state.json"
+    path = tmp_path / "state.toml"
     path.write_text('{"turn": }', encoding="utf-8")
-    with pytest.raises(DataFormatError, match="Invalid UTF-8 JSON"):
+    with pytest.raises(DataFormatError, match="Legacy JSON"):
         load_state(path)
     with pytest.raises(DataFormatError, match="unknown Action"):
         command_from_dict({"piece_id": 1, "action": "REST"})
-    replay = replay_to_dict(new_replay())
-    replay["rules_version"] = "1.0"
-    with pytest.raises(DataFormatError, match=r"Unsupported replay.rules_version"):
-        replay_from_dict(replay)
+    save_state(new_game(), path)
+    path.write_text(path.read_text(encoding="utf-8").replace('rules_version = "1.4"', 'rules_version = "1.0"'), encoding="utf-8")
+    with pytest.raises(DataFormatError, match="rules_version"):
+        load_state(path)
 
 
 def test_cli_new_legal_turn_show_and_replay(tmp_path, capsys, order):
-    snapshot, next_state, recording = (str(tmp_path / name) for name in ("start.json", "next.json", "replay.json"))
+    snapshot, next_state, recording = (str(tmp_path / name) for name in ("start.toml", "next.toml", "replay.toml"))
     assert main(["new", "--save", snapshot]) == 0
     assert "Turn 1" in capsys.readouterr().out
     command = order("e2", A.MOVE, "e4")
@@ -118,7 +118,7 @@ def test_custom_rules_survive_casualties_saves_replay_and_restart(tmp_path, orde
     assert get_command_limit(after, Side.WHITE) == 6 and get_command_limit(after, Side.BLACK) == 1
     assert after.pieces[start.board["e5"].piece_id].available_turn == 16
     assert after.pieces[start.board["c5"].piece_id].available_turn == 31
-    path = tmp_path / "checkpoint.json"
+    path = tmp_path / "checkpoint.toml"
     save_state(after, path)
     assert load_state(path) == after
     save_replay(replay, path)
@@ -145,7 +145,7 @@ def test_snapshot_rejects_impossible_group_history(birthplaces, statuses):
 
 
 @pytest.mark.parametrize("first", [0, 1])
-def test_custom_flag_clock_through_delivery_and_restart(first, order):
+def test_custom_flag_clock_through_delivery_and_restart(first, order, tmp_path):
     state = new_game(RuleSettings(first_flag_turn=first, flag_refresh_interval=3))
     assert len(state.flags) == (4 if first == 0 else 0)
     assert state_from_dict(state_to_dict(state)) == state
@@ -164,21 +164,24 @@ def test_custom_flag_clock_through_delivery_and_restart(first, order):
         for result in (original, restarted):
             births = [e.target for e in result.events if e.kind is E.FLAG_SPAWNED]
             assert births == (["d4"] if turn == 6 + first else [])
-    assert replay_game(replay_from_dict(replay_to_dict(branch))) == branch.final_state
+    save_replay(branch, tmp_path / "game.toml")
+    assert load_state(tmp_path / "game.toml") == branch.final_state
 
 
-def test_odd_final_turn_preserves_double_step_and_can_restart(order):
+def test_odd_final_turn_preserves_double_step_and_can_restart(order, tmp_path):
     replay = new_replay(new_game(RuleSettings(max_turns=3, first_flag_turn=4)))
     for commands in ([], [], [order("e2", A.MOVE, "e4")]):
         replay, _ = record_turn(replay, commands, [])
-    after = replay_game(replay_from_dict(replay_to_dict(replay)))
+    save_replay(replay, tmp_path / "game.toml")
+    after = load_state(tmp_path / "game.toml")
     assert after.turn == 3 and after.result is G.DRAW and not after.flags
     assert after.en_passant_windows[0].valid_on_turn == 4
     restarted = restart_from_position(after)
     assert restarted.turn == 2 and restarted.en_passant_windows[0].valid_on_turn == 2
     branch, _ = record_turn(new_replay(restarted), [], [])
     assert len(branch.final_state.flags) == 4 and not branch.final_state.terminal
-    assert replay_game(replay_from_dict(replay_to_dict(branch))) == branch.final_state
+    save_replay(branch, tmp_path / "game.toml")
+    assert load_state(tmp_path / "game.toml") == branch.final_state
 
 
 def test_custom_limits_can_exceed_standard_game():
@@ -191,7 +194,7 @@ def test_custom_limits_can_exceed_standard_game():
         assert state_from_dict(state_to_dict(result.state)) == result.state
 
 
-def test_departure_limit_allows_simultaneous_deaths_and_final_flag_refresh(order):
+def test_departure_limit_allows_simultaneous_deaths_and_final_flag_refresh(order, tmp_path):
     state = new_game(RuleSettings(max_deaths=1, first_flag_turn=2))
     pieces = dict(state.pieces)
     for origin, square in (("e1", "e4"), ("e8", "e5")):
@@ -199,22 +202,8 @@ def test_departure_limit_allows_simultaneous_deaths_and_final_flag_refresh(order
         pieces[king.piece_id] = replace(king, position=square, castling_right=False)
     replay = new_replay(replace(state, pieces=pieces, turn=2))
     replay, result = record_turn(replay, [order("e1", A.ATTACK, "e5")], [order("e8", A.ATTACK, "e4")])
-    after = replay_game(replay_from_dict(replay_to_dict(replay)))
+    save_replay(replay, tmp_path / "game.toml")
+    after = load_state(tmp_path / "game.toml")
     assert after.death_count == 2 and after.score == SideTotals(1, 1)
     assert after.turn == 2 and after.result is G.DRAW and len(after.flags) == 4
     assert result.events[-1].kind is E.GAME_ENDED
-
-
-def test_format_three_replay_uses_its_historical_rules():
-    replay = new_replay(new_game(RuleSettings(max_commands=6)))
-    for _ in range(10):
-        replay, _ = record_turn(replay, [], [])
-    data = replay_to_dict(replay)
-    data["version"] = 3
-    for snapshot in (data["initial_state"], data["final_state"]):
-        snapshot["version"] = 3
-        for key in ("first_flag_turn", "flag_refresh_interval", "max_turns", "max_deaths"):
-            del snapshot["rules"][key]
-    loaded = replay_from_dict(data)
-    assert replay_game(loaded) == replay.final_state and len(loaded.final_state.flags) == 4
-    assert replay_to_dict(loaded)["version"] == FORMAT_VERSION

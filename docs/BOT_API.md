@@ -10,7 +10,7 @@
 from engine import Command
 from game_session import Bot, SearchRequest
 
-BOT_API_VERSION = 1
+BOT_API_VERSION = 2
 
 
 def search(request: SearchRequest) -> tuple[Command, ...]:
@@ -24,11 +24,15 @@ def create_bot() -> Bot:
 
 两侧都选择该 Bot 后，输入 `step` 授权结算一个回合，等待谱面增加一项，再用 `inspect 1` 查看标准开局首回合的结果。切换玩家需要分别确认。需要立即以新的参数重开搜索时，使用 `repeat white` 或 `repeat black`。
 
+## 从 API 1 升级
+
+规则 1.4 移除了公开字段 `GameState.inherited_king_points`。新字段 `scored_flag_baseline` 是开始本局计分以前的已交付旗数；重开会清零双方比分。使用旧字段的插件须调整评估逻辑，核对通过后声明 `BOT_API_VERSION = 2`。宿主在探测阶段拒绝旧版插件。搜索函数、调度和 JSON 消息继续使用下列契约。
+
 ## 公开接入接口
 
 ### 插件入口与搜索对象
 
-单文件插件提供一次形如 `BOT_API_VERSION = 1` 的顶层字面量赋值，以及可无参调用的 `create_bot()`。工厂返回 `Bot`。探测与每次搜索均会重新加载文件并调用工厂，应使 Bot 身份和能力声明稳定，避免依赖上一次搜索的模块全局状态。Python 安装版和 Windows 便携版都接受此入口。
+单文件插件提供一次形如 `BOT_API_VERSION = 2` 的顶层字面量赋值，以及可无参调用的 `create_bot()`。工厂返回 `Bot`。探测与每次搜索均会重新加载文件并调用工厂，应使 Bot 身份和能力声明稳定，避免依赖上一次搜索的模块全局状态。Python 安装版和 Windows 便携版都接受此入口。
 
 | 接口 | 约定 |
 | --- | --- |

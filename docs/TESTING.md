@@ -35,15 +35,15 @@ Windows 原生符号链接用例需要可创建文件符号链接的账号。遇
 安装引擎后在一个空的可写目录执行。标准开局的白方 `e2` 士兵 ID 为 13。
 
 ```powershell
-python -m engine new --save start.json
-python -m engine show start.json
-python -m engine legal white --state start.json --piece 13
+python -m engine new --save start.toml
+python -m engine show start.toml
+python -m engine legal white --state start.toml --piece 13
 '[{"piece_id": 13, "action": "MOVE", "target": "e4"}]' | Set-Content -LiteralPath white.json -Encoding ascii
-python -m engine turn start.json --white '@white.json' --black '[]' --save next.json --record game.json
-python -m engine replay game.json
+python -m engine turn start.toml --white '@white.json' --black '[]' --save next.toml --record game.toml
+python -m engine replay game.toml
 ```
 
-核对 `next.json` 为第 2 回合、白方士兵在 `e4`，且回放报告 `Verified 1 turns.`。在已安装环境也用 `regal-banners` 执行同一入口。改动涉及序列化时，验证当前版本局面与回放的规则参数、分组刷新历史和重放结果，同时检查格式 3 的固定参数和不支持版本的拒绝处理。公开 Python 示例见 [架构](ARCHITECTURE.md#独立引擎入口)，外部程序示例见 [Bot 接口](BOT_API.md#安装并试运行)。
+核对 `next.toml` 为第 2 回合、白方士兵在 `e4`，且回放报告 `Verified 1 turns.`。在已安装环境也用 `regal-banners` 执行同一入口。改动涉及序列化时，验证当前版本局面与回放的规则参数、分组刷新历史和重放结果，同时检查旧 JSON 拒绝、可选摘要、非标准起点、逐回合单次重算和 [协议示例](SAVE_FORMAT.md)。公开 Python 示例见 [架构](ARCHITECTURE.md#独立引擎入口)，外部程序示例见 [Bot 接口](BOT_API.md#安装并试运行)。
 
 ## 原生桌面验收
 
@@ -87,7 +87,7 @@ python packaging/windows/build_release.py
 在真实 Windows 桌面会话将 ZIP 路径和一个尚不存在的可写目录传给验收脚本。
 
 ```powershell
-python packaging/windows/verify_portable.py "dist/<版本-提交前12位>/Regal-Banners-0.3.1-windows-x64.zip" "C:\验收\王旗 便携"
+python packaging/windows/verify_portable.py "dist/<版本-提交前12位>/Regal-Banners-0.4.0-windows-x64.zip" "C:\验收\王旗 便携"
 ```
 
 脚本检查 ZIP、资源、许可和原生窗口，在中文含空格路径内复验配置、双真人一回合和存取档。它搬移目录并从另一工作目录启动，检查相对和绝对路径、冻结 Bot 的收录模块、搜索与超时重试，以及分目录升级、旧配置备份、迁移失败保全和重试。脚本保留验收目录供复查。[验收脚本](../packaging/windows/verify_portable.py)
